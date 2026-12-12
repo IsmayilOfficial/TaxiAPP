@@ -1,164 +1,266 @@
-import Vue from 'vue';
 import router from '../router';
+import { apiRequest, setApiToken } from '../services/api';
+import {
+  getFirebaseIdToken,
+  onFirebaseUserChange,
+  signInWithGooglePopup,
+  signOutFirebase,
+} from '../services/firebase';
+import { connectRealtime, disconnectRealtime } from '../services/realtime';
 
-const state = {
-  user: null,
-  token: null,
-  full_name: '',
-  wallet: '',
-  phone: '',
-  role: '',
-  error: ''
-};
+function normalizeUser(raw) {
+  if (!raw) return null;
+  return {
+    id: raw.id,
+    email: raw.email || '',
+    fullName: raw.fullName || raw.full_name || 'User',
+    mobileNumber: raw.mobileNumber || raw.mobile_number || '',
+    avatarUrl: raw.avatarUrl || raw.avatar_url || '/images/driver_avatar_portrait_1797065439892.jpg',
+    roleId: Number(raw.roleId || raw.role_id || 1),
+    role: raw.role || (Number(raw.role_id) === 2 ? 'driver' : Number(raw.role_id) === 3 ? 'admin' : 'customer'),
+    walletBalance: Number(raw.walletBalance ?? raw.wallet ?? 0),
+    privacyShareLocation: raw.privacyShareLocation !== false,
+    notificationsEnabled: raw.notificationsEnabled !== false,
+    status: raw.status || 'Available',
+    verificationStatus: raw.verificationStatus || 'verified',
+  };
+}
 
-const mutations = {
-  'SET_USER' (state, data) {
-    state.user = data
-  },
-  'SET_PHONE' (state, data) {
-    state.phone = data
-  },
-  'SET_FULL_NAME' (state, data) {
-    state.full_name = data
-  },
-  'SET_ROLE' (state, data) {
-    state.role = data
-  },
-  'SET_TOKEN' (state, token) {
-    state.token = token
-  },
-  'SET_WALLET' (state, wallet) {
-    state.wallet = wallet
-  },
-  'SET_ERROR' (state, error) {
-    state.error = error
-  }
-};
-
-const actions = {
-  loginUser: ({ commit, dispatch }, user) => {
-    commit('SET_ERROR', '');
-    Vue.http.post('sign_in', user)
-      .then(data => {
-        if (data) {
-          commit('SET_TOKEN', data.body.loggedin_user.jwt);
-          commit('SET_USER', user.email);
-          commit('SET_FULL_NAME', data.body.loggedin_user.full_name);
-          commit('SET_PHONE', data.body.loggedin_user.mobile_number);
-          commit('SET_ROLE', data.body.loggedin_user.role_id);
-          commit('SET_WALLET', data.body.loggedin_user.wallet);
-          if (data.body.loggedin_user.status) {
-            dispatch('pushStatus', data.body.loggedin_user.status);
-            localStorage.setItem('status', data.body.loggedin_user.status);
-          }
-          localStorage.setItem('user', user.email);
-          localStorage.setItem('token', data.body.loggedin_user.jwt);
-          localStorage.setItem('phone', data.body.loggedin_user.mobile_number);
-          localStorage.setItem('full_name', data.body.loggedin_user.full_name);
-          localStorage.setItem('role', data.body.loggedin_user.role_id);
-          localStorage.setItem('wallet', data.body.loggedin_user.wallet);
-          Vue.http.headers.common['Authorization'] = 'Bearer ' + data.body.loggedin_user.jwt;
-          router.push('/');
-        }
-      }, error => {
-        commit('SET_ERROR', (error.body && error.body.error) || 'Invalid email or password');
-      });
-  },
-  registerUser: ({ commit }, user) => {
-    commit('SET_ERROR', '');
-    Vue.http.post('sign_up', user)
-      .then(data => {
-        if (data) {
-          const wallet = user.user.wallet != null ? user.user.wallet : 0;
-          commit('SET_TOKEN', data.body.jwt);
-          commit('SET_USER', user.user.email);
-          commit('SET_ROLE', user.user.role_id);
-          commit('SET_PHONE', user.user.mobile_number);
-          commit('SET_FULL_NAME', user.user.full_name);
-          commit('SET_WALLET', wallet);
-          localStorage.setItem('user', user.user.email);
-          localStorage.setItem('role', user.user.role_id);
-          localStorage.setItem('token', data.body.jwt);
-          localStorage.setItem('full_name', user.user.full_name);
-          localStorage.setItem('phone', user.user.mobile_number);
-          localStorage.setItem('wallet', wallet);
-          if (user.user.role_id === 2) {
-            commit('SET_STATUS', 'Invisible');
-            localStorage.setItem('status', 'Invisible');
-          }
-          Vue.http.headers.common['Authorization'] = 'Bearer ' + data.body.jwt;
-          router.push('/');
-        }
-      }, error => {
-        commit('SET_ERROR', (error.body && error.body.error) || 'Registration failed');
-      });
-  },
-  initUser: ({ commit, dispatch }) => {
-    let user = localStorage.getItem('user');
-    let token = localStorage.getItem('token');
-    let role = localStorage.getItem('role');
-    let fullname = localStorage.getItem('full_name');
-    let phone = localStorage.getItem('phone');
-    let wallet = localStorage.getItem('wallet');
-    let status = localStorage.getItem('status');
-    commit('SET_WALLET', wallet || 0);
-    commit('SET_ROLE', role || '');
-    commit('SET_TOKEN', token || null);
-    commit('SET_USER', user || null);
-    commit('SET_FULL_NAME', fullname || '');
-    commit('SET_PHONE', phone || '');
-    commit('SET_STATUS', status || '');
-    if (status) {
-      dispatch('pushStatus', status);
-    }
-    if (token) {
-      Vue.http.headers.common['Authorization'] = 'Bearer ' + token;
-    } else {
-      delete Vue.http.headers.common['Authorization'];
-    }
-  },
-  logOut: ({ commit, dispatch }) => {
-    const clearSession = () => {
-      commit('SET_ROLE', '');
-      commit('SET_TOKEN', '');
-      commit('SET_USER', '');
-      commit('SET_FULL_NAME', '');
-      commit('SET_PHONE', '');
-      commit('SET_WALLET', 0);
-      dispatch('pushStatus', '');
-      localStorage.removeItem('user');
-      localStorage.removeItem('token');
-      localStorage.removeItem('role');
-      localStorage.removeItem('full_name');
-      localStorage.removeItem('phone');
-      localStorage.removeItem('wallet');
-      localStorage.removeItem('status');
-      delete Vue.http.headers.common['Authorization'];
-      router.push('/');
-    };
-
-    Vue.http.delete('logout')
-      .then(() => {
-        clearSession();
-      }, () => {
-        clearSession();
-      });
-  }
-};
-
-const getters = {
-  user: state => state.user,
-  full_name: state => state.full_name,
-  role: state => state.role,
-  phone: state => state.phone,
-  token: state => state.token,
-  wallet: state => state.wallet,
-  error: state => state.error
-};
+function attachRealtime(token, dispatch, commit) {
+  connectRealtime(token, {
+    onBookingUpdated: (booking) => {
+      dispatch('booking/handleRealtimeUpdate', booking, { root: true });
+      dispatch('driver/handleRealtimeBooking', booking, { root: true });
+    },
+    onDriverRequest: (booking) => {
+      dispatch('driver/handleIncomingRequest', booking, { root: true });
+      dispatch(
+        'notification/pushToast',
+        {
+          title: `New Dispatch ${booking.bookingCode || ''}`,
+          message: `${booking.pickupAddress} → ${booking.destinationAddress}`,
+          variant: 'accent',
+        },
+        { root: true }
+      );
+    },
+    onDriverLocation: (payload) => {
+      commit('booking/SET_DRIVER_LIVE_COORDS', payload, { root: true });
+    },
+    onNotification: (notif) => {
+      dispatch('notification/receiveRealtimeNotification', notif, { root: true });
+    },
+  });
+}
 
 export default {
-  state,
-  mutations,
-  actions,
-  getters
+  state: {
+    user: null,
+    token: null,
+    authReady: false,
+    authError: null,
+  },
+  getters: {
+    user: (state) => (state.user ? state.user.fullName : null),
+    userProfile: (state) => state.user,
+    isAuthenticated: (state) => Boolean(state.user),
+    role: (state) => (state.user ? state.user.roleId : 0),
+    roleName: (state) => (state.user ? state.user.role : 'guest'),
+    wallet: (state) => (state.user ? Number(state.user.walletBalance || 0).toFixed(2) : '0.00'),
+    token: (state) => state.token,
+    authReady: (state) => state.authReady,
+    authError: (state) => state.authError,
+  },
+  mutations: {
+    SET_AUTH(state, { user, token }) {
+      state.user = normalizeUser(user);
+      state.token = token || null;
+      state.authError = null;
+      state.authReady = true;
+      setApiToken(state.token);
+    },
+    UPDATE_USER_FIELDS(state, fields) {
+      if (!state.user) return;
+      state.user = normalizeUser({ ...state.user, ...fields });
+    },
+    SET_WALLET(state, balance) {
+      if (state.user) {
+        state.user = { ...state.user, walletBalance: Number(balance) };
+      }
+    },
+    SET_AUTH_ERROR(state, msg) {
+      state.authError = msg || null;
+    },
+    SET_AUTH_READY(state, ready) {
+      state.authReady = Boolean(ready);
+    },
+    CLEAR_AUTH(state) {
+      state.user = null;
+      state.token = null;
+      state.authError = null;
+      state.authReady = true;
+      setApiToken(null);
+    },
+  },
+  actions: {
+    initUser({ commit, dispatch }) {
+      return new Promise((resolve) => {
+        let settled = false;
+        const unsub = onFirebaseUserChange(async (fbUser) => {
+          if (settled) return;
+          settled = true;
+          unsub();
+          if (fbUser) {
+            try {
+              const idToken = await fbUser.getIdToken();
+              setApiToken(idToken);
+              const res = await apiRequest('/auth/firebase-sync', {
+                method: 'POST',
+                headers: { Authorization: `Bearer ${idToken}` },
+              });
+              commit('SET_AUTH', { user: res.user, token: idToken });
+              attachRealtime(idToken, dispatch, commit);
+              dispatch('notification/fetchNotifications', null, { root: true });
+              resolve(res.user);
+              return;
+            } catch {
+              // Fall through
+            }
+          }
+          commit('SET_AUTH_READY', true);
+          resolve(null);
+        });
+        setTimeout(() => {
+          if (!settled) {
+            settled = true;
+            commit('SET_AUTH_READY', true);
+            resolve(null);
+          }
+        }, 1200);
+      });
+    },
+
+    async signIn({ commit, dispatch }, credentials) {
+      commit('SET_AUTH_ERROR', null);
+      const data = await apiRequest('/sign_in', {
+        method: 'POST',
+        body: credentials,
+      });
+      const loggedIn = data.loggedin_user || data.user;
+      const jwt = loggedIn.jwt || data.jwt;
+      commit('SET_AUTH', { user: loggedIn, token: jwt });
+      attachRealtime(jwt, dispatch, commit);
+      dispatch('notification/fetchNotifications', null, { root: true });
+
+      const redirect = router.currentRoute && router.currentRoute.query && router.currentRoute.query.redirect;
+      if (redirect && typeof redirect === 'string' && redirect.startsWith('/') && !redirect.startsWith('//')) {
+        router.push(redirect);
+        return loggedIn;
+      }
+      const roleId = Number(loggedIn.role_id || loggedIn.roleId || 1);
+      if (roleId === 3 || roleId === 4) {
+        router.push('/admin');
+      } else if (roleId === 2) {
+        router.push('/drivermonitor');
+      } else {
+        router.push('/dashboard');
+      }
+      return loggedIn;
+    },
+
+    async signInWithGoogle({ commit, dispatch }) {
+      commit('SET_AUTH_ERROR', null);
+      const { idToken } = await signInWithGooglePopup();
+      setApiToken(idToken);
+      const res = await apiRequest('/auth/firebase-sync', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${idToken}` },
+      });
+      commit('SET_AUTH', { user: res.user, token: idToken });
+      attachRealtime(idToken, dispatch, commit);
+      dispatch('notification/fetchNotifications', null, { root: true });
+      const redirect = router.currentRoute && router.currentRoute.query && router.currentRoute.query.redirect;
+      if (redirect && typeof redirect === 'string' && redirect.startsWith('/') && !redirect.startsWith('//')) {
+        router.push(redirect);
+        return res.user;
+      }
+      const roleId = Number(res.user.role_id || res.user.roleId || 1);
+      if (roleId === 3 || roleId === 4) {
+        router.push('/admin');
+      } else if (roleId === 2) {
+        router.push('/drivermonitor');
+      } else {
+        router.push('/dashboard');
+      }
+      return res.user;
+    },
+
+    async registerUser({ commit, dispatch }, payload) {
+      commit('SET_AUTH_ERROR', null);
+      const data = await apiRequest('/sign_up', {
+        method: 'POST',
+        body: { user: payload },
+      });
+      commit('SET_AUTH', { user: data.user, token: data.jwt });
+      attachRealtime(data.jwt, dispatch, commit);
+      dispatch('notification/fetchNotifications', null, { root: true });
+      if (Number(payload.role_id) === 2) {
+        router.push('/drivermonitor');
+      } else {
+        router.push('/dashboard');
+      }
+      return data.user;
+    },
+
+    async claimAdmin({ commit, dispatch }, payload) {
+      const data = await apiRequest('/auth/claim-admin', {
+        method: 'POST',
+        body: payload,
+      });
+      commit('SET_AUTH', { user: data.user, token: data.jwt });
+      attachRealtime(data.jwt, dispatch, commit);
+      dispatch('notification/fetchNotifications', null, { root: true });
+      router.push('/admin');
+      return data.user;
+    },
+
+    async refreshProfile({ commit, state }) {
+      if (!state.token) {
+        const fbToken = await getFirebaseIdToken();
+        if (!fbToken) return null;
+      }
+      const profile = await apiRequest('/my_users');
+      commit('UPDATE_USER_FIELDS', profile);
+      return profile;
+    },
+
+    async topUpWallet({ commit, dispatch }, amount) {
+      const res = await apiRequest('/add_to_customer_wallet', {
+        method: 'PATCH',
+        body: { wallet: { amount: Number(amount) } },
+      });
+      commit('SET_WALLET', res.walletBalance);
+      dispatch(
+        'notification/pushToast',
+        { title: 'Wallet Topped Up', message: `Balance updated to €${Number(res.walletBalance).toFixed(2)}`, variant: 'success' },
+        { root: true }
+      );
+      return res;
+    },
+
+    async logOut({ commit }) {
+      try {
+        await apiRequest('/logout', { method: 'DELETE' });
+      } catch {
+        // Ignore network errors during logout
+      }
+      await signOutFirebase();
+      disconnectRealtime();
+      commit('CLEAR_AUTH');
+      commit('notification/RESET_NOTIFICATIONS', null, { root: true });
+      if (router.currentRoute.path !== '/') {
+        router.push('/');
+      }
+    },
+  },
 };

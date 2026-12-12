@@ -1,20 +1,38 @@
 {
   "name": "strs-taxi-app",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "private": true,
+  "type": "module",
   "workspaces": [
     "takso-web"
   ],
   "scripts": {
-    "dev": "npm run build && node server.js",
-    "start": "node server.js",
+    "dev": "npm run build && tsx server.ts",
+    "start": "tsx server.ts",
     "build": "npm run build --workspace=takso-web",
     "lint": "npm run lint --workspace=takso-web"
   },
   "dependencies": {
+    "@googlemaps/js-api-loader": "^2.0.2",
+    "@types/pg": "^8.20.0",
     "bcryptjs": "^2.4.3",
     "cors": "^2.8.5",
+    "dotenv": "^17.4.2",
+    "drizzle-kit": "^0.31.10",
+    "drizzle-orm": "^0.45.2",
     "express": "^4.21.2",
-    "jsonwebtoken": "^9.0.2"
+    "express-rate-limit": "^8.3.2",
+    "firebase": "^12.12.1",
+    "firebase-admin": "^13.8.0",
+    "helmet": "^8.1.0",
+    "jsonwebtoken": "^9.0.2",
+    "pg": "^8.20.0",
+    "socket.io": "^4.8.3",
+    "socket.io-client": "^4.8.3",
+    "tsx": "^4.21.0"
+  },
+  "devDependencies": {
+    "@babel/plugin-proposal-nullish-coalescing-operator": "^7.18.6",
+    "@babel/plugin-proposal-optional-chaining": "^7.21.0"
   }
 }

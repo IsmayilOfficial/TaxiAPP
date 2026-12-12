@@ -1,382 +1,449 @@
 <template>
-   <v-app id="inspire">
-    <v-layout>
-      <v-flex xs12 sm12 >
-      <v-flex xs12 sm6 md3>
-       </v-flex>
-       <v-card>
+  <div class="tx-book-shell">
+    <!-- Left Dispatch Workbench -->
+    <div class="tx-book-panel">
+      <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px;">
+        <div>
+          <div class="tx-kicker">BOOKING WORKBENCH</div>
+          <h1 style="font-size: 24px; margin: 2px 0 0;">Request a Ride</h1>
+        </div>
+        <div v-if="isAuthenticated" class="tx-mono" style="font-size: 13px; color: var(--tx-accent);">
+          Wallet €{{ wallet }}
+        </div>
+      </div>
 
-          <v-alert
-            :value="true"
-            type="success"
-            v-if="driver && diverMatrix && !driver.message"
-          >
-            <span>Your driver </span><span style="font-size: 16px; font-weight: bold">{{driver.driver_name + ' ('+driver.driver_mobile_num +') ' }}
-              </span> now at <span style="font-size: 16px; font-weight: bold" >{{ diverMatrix.originAddresses }}</span><span> will arrives in  </span>
-              <span style="font-size: 16px; font-weight: bold" >{{ diverMatrix.distance }}.</span><span v-if="diverMatrix.ride_cost"> The ride will cost </span>
-              <span style="font-size: 16px; font-weight: bold" v-if="diverMatrix.ride_cost">{{ diverMatrix.ride_cost }}.</span>
-          </v-alert>
+      <!-- Saved Location Quick Chips -->
+      <div v-if="savedLocations.length > 0" style="display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px;">
+        <button
+          v-for="loc in savedLocations"
+          :key="loc.id"
+          type="button"
+          class="tx-btn tx-btn-ghost tx-btn-sm"
+          @click="applySavedAsDest(loc)"
+        >
+          To {{ loc.label }}
+        </button>
+      </div>
 
-           <v-alert
-            :value="true"
-            type="error"
-            v-if="driver && diverMatrix && !!driver.message"
-          >
-           <span style="font-size: 16px; font-weight: bold">{{driver.message}}</span>
-          </v-alert>
+      <!-- Route Inputs -->
+      <div style="display: flex; flex-direction: column; gap: 12px;">
+        <places-search-input
+          v-model="pickupAddress"
+          label="Pickup Location"
+          placeholder="Search pickup or click locate"
+          icon="trip_origin"
+          :show-locate="true"
+          @select="onPickupSelect"
+        />
+        <places-search-input
+          v-model="destinationAddress"
+          label="Destination"
+          placeholder="Where to?"
+          icon="flag"
+          @select="onDestSelect"
+        />
+      </div>
 
-          <v-alert
-            :value="true"
-            type="warning"
-            v-if="bookingError"
-          >
-           <span style="font-size: 14px; font-weight: bold">{{bookingError}}</span>
-          </v-alert>
+      <!-- Route Stats Bar -->
+      <div class="tx-surface-sub" style="padding: 12px 14px; margin-top: 14px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;">
+        <div>
+          <span class="tx-mono" style="font-weight: 700;">{{ routeData.distanceText }}</span>
+          <span class="tx-muted"> · </span>
+          <span class="tx-mono">{{ routeData.durationText }}</span>
+        </div>
+        <div style="display: flex; gap: 8px; align-items: center;">
+          <span class="tx-muted" style="font-size: 12px;">
+            {{ routeData.mode === 'google_routes' ? 'Google Routes API' : 'Haversine Estimate' }}
+          </span>
+          <button type="button" class="tx-btn tx-btn-ghost tx-btn-sm" @click="swapAddresses">
+            Swap
+          </button>
+        </div>
+      </div>
 
-          <gmap-map
-          ref="mapcanvas"
-          :center="center"
-          :zoom="13"
-          style="width:100%;  height: 450px;">
-          <gmap-marker
-            :key="index"
-            v-for="(m, index) in validMarkers"
-            :position="m.position"
-            @click="center=m.position">
-          </gmap-marker>
-         </gmap-map>
-
-          <v-card-title>
-          <v-flex xs12 md4>
-            <h2>Pickup Address</h2>
-            <gmap-autocomplete
-            ref="pickupInput"
-            style="width: 300px; height: 40px; padding-right: 20px"
-            placeholder="Present Location (Tartu)"
-              @place_changed="setCurrentPlace">
-            </gmap-autocomplete>
-            <div class="text-xs-center">
-              <v-btn primary @click="setPickupAddress" color="green">
-              Change Pickup
-              </v-btn>
+      <!-- 5 Vehicle Categories -->
+      <div class="tx-label" style="margin-top: 18px;">Select Vehicle Tier</div>
+      <div style="display: flex; flex-direction: column; gap: 8px;">
+        <button
+          v-for="cat in categories"
+          :key="cat.id"
+          type="button"
+          class="tx-tier-row"
+          :class="{ 'is-selected': selectedCategory === cat.id }"
+          @click="selectedCategory = cat.id"
+        >
+          <div style="display: flex; align-items: center; gap: 12px; text-align: left;">
+            <vehicle-icon :category="cat.id" :active="selectedCategory === cat.id" />
+            <div>
+              <div style="font-weight: 700; font-size: 14.5px;">
+                {{ cat.name }}
+                <span class="tx-muted" style="font-weight: 500; font-size: 12px;">
+                  · {{ cat.capacity }} seats · {{ cat.estimatedArrivalMin }} min ETA
+                </span>
+              </div>
+              <div class="tx-muted" style="font-size: 12px;">{{ cat.description }}</div>
             </div>
-          </v-flex>
+          </div>
+          <div class="tx-num" style="font-size: 17px; font-weight: 700; color: var(--tx-accent);">
+            €{{ Number(cat.estimatedFare).toFixed(2) }}
+          </div>
+        </button>
+      </div>
 
-        <v-flex xs12 md4>
-            <h2>Destination Address</h2>
-            <gmap-autocomplete
-            ref="destInput"
-            style="width: 300px; height: 40px; padding-right: 20px"
-            placeholder="Destination Address Required"
-            autofocus
-              @place_changed="setPlace">
-            </gmap-autocomplete>
-            <div class="text-xs-center">
-              <v-btn primary @click="addMarker" color="green">
-              Set Destination
-              </v-btn>
-            </div>
-          </v-flex>
+      <!-- Ride Options -->
+      <div class="tx-grid-2" style="margin-top: 16px;">
+        <div>
+          <label class="tx-label">Payment Method</label>
+          <select v-model="paymentMethod" class="tx-select">
+            <option value="wallet">TAXIAPP Wallet (€{{ wallet }})</option>
+            <option value="cash">Cash to Driver</option>
+            <option value="card">Card (Stripe Gateway Pending)</option>
+          </select>
+        </div>
+        <div>
+          <label class="tx-label">Promo Code</label>
+          <div style="display: flex; gap: 6px;">
+            <input v-model.trim="promoCode" type="text" class="tx-input" placeholder="WELCOME15" />
+            <button type="button" class="tx-btn tx-btn-secondary tx-btn-sm" @click="calculateRoute">
+              Apply
+            </button>
+          </div>
+        </div>
+      </div>
 
-          <v-flex xs12 md4 v-if="!!booking">
-            <span style="font-size: 16px; font-weight: bold" >Distance: </span><span >{{booking.distance}}</span><br>
-            <span style="font-size: 16px; font-weight: bold" >Duration: </span><span >{{booking.duration}}</span><br>
-            <span style="font-size: 16px; font-weight: bold" >Origin Address: </span><span >{{booking.originAddresses}}</span><br>
-            <span style="font-size: 16px; font-weight: bold" >Destination Address: </span><span >{{booking.destinationAddresses}}</span><br>
-          <v-alert
-            :value="true"
-            type="info"
-            outline
-            v-if="driver && diverMatrix && !driver.message">
-            <span >Rate Your Driver: </span><v-rating x-large style="margin: 0;" @change="ratingChange()" v-model="rating"></v-rating>
-          </v-alert>
-          </v-flex>
-         </v-card-title>
+      <div class="tx-grid-2" style="margin-top: 12px;">
+        <div>
+          <label class="tx-label">Pickup Schedule</label>
+          <select v-model="scheduleMode" class="tx-select">
+            <option value="now">Depart Now</option>
+            <option value="later">Schedule Later</option>
+          </select>
+        </div>
+        <div v-if="scheduleMode === 'later'">
+          <label class="tx-label">Scheduled Time</label>
+          <input v-model="scheduledFor" type="datetime-local" class="tx-input" />
+        </div>
+      </div>
 
-         <v-card-actions >
-             <v-flex xs4 sm1 md1></v-flex>
-            <v-flex xs12 sm6 md3>
-              <v-text-field prepend-icon="person" v-model="user.fullname" name="fullname" label="Full Name" type="text"></v-text-field>
-            </v-flex>
-            <v-flex xs4 sm1 md1></v-flex>
-            <v-flex xs12 sm6 md3>
-              <v-text-field prepend-icon="phone" v-model="user.phone" name="phone" label="Mobile Number" type="text"></v-text-field>
-            </v-flex>
-             <v-flex xs4 sm1 md1></v-flex>
-            <v-btn @click="bookTaxi" large color="info">Book Now</v-btn>
-          </v-card-actions>
-        </v-card>
-      </v-flex>
-    </v-layout>
-  </v-app>
+      <div style="margin-top: 12px;">
+        <label class="tx-label">Driver Instructions (Optional)</label>
+        <input
+          v-model="rideInstructions"
+          type="text"
+          class="tx-input"
+          placeholder="Gate code, luggage note, or landmark..."
+        />
+      </div>
+
+      <div v-if="errorMsg" class="tx-alert-err" style="margin-top: 12px;">{{ errorMsg }}</div>
+
+      <div style="display: flex; gap: 10px; margin-top: 16px;">
+        <button
+          type="button"
+          class="tx-btn tx-btn-primary"
+          :disabled="submitting"
+          style="flex: 1; padding: 13px 18px;"
+          @click="confirmBooking"
+        >
+          {{ submitting ? 'Dispatching Nearest Driver...' : `Confirm ${selectedCategory} · €${selectedFare.toFixed(2)}` }}
+        </button>
+      </div>
+
+      <div class="tx-muted" style="font-size: 12px; margin-top: 10px;">
+        Tip: Drag the PICKUP or DEST markers directly on the map to adjust curb coordinates.
+      </div>
+    </div>
+
+    <!-- Right Interactive Google Map -->
+    <div class="tx-book-map">
+      <interactive-route-map
+        :pickup="{ lat: pickupLat, lng: pickupLng }"
+        :destination="{ lat: destinationLat, lng: destinationLng }"
+        :fleet-drivers="fleetDrivers"
+        :encoded-polyline="routeData.encodedPolyline"
+        :draggable="true"
+        height="100%"
+        @pickup-dragged="onPickupDragged"
+        @destination-dragged="onDestDragged"
+      />
+    </div>
+  </div>
 </template>
 
 <script>
+import InteractiveRouteMap from '../components/InteractiveRouteMap.vue';
+import PlacesSearchInput from '../components/PlacesSearchInput.vue';
+import VehicleIcon from '../components/VehicleIcon.vue';
+import { apiRequest } from '../services/api';
+
 export default {
-  name: "GoogleMap",
+  name: 'BookTaxiPage',
+  components: {
+    InteractiveRouteMap,
+    PlacesSearchInput,
+    VehicleIcon,
+  },
   data() {
+    const draft = this.$store.getters['booking/draftTrip'] || {};
     return {
-      places: [],
-      destinationPlace: null,
-      currentPlace: null,
-      bookingError: ''
+      pickupAddress: draft.pickupAddress || 'Raekoja plats 1, 51003 Tartu, Estonia',
+      pickupLat: Number(draft.pickupLat) || 58.3801,
+      pickupLng: Number(draft.pickupLng) || 26.7221,
+      destinationAddress: draft.destinationAddress || 'Narva mnt 18, 51009 Tartu, Estonia',
+      destinationLat: Number(draft.destinationLat) || 58.3854,
+      destinationLng: Number(draft.destinationLng) || 26.7253,
+      selectedCategory: draft.vehicleCategory || 'Economy',
+      paymentMethod: 'wallet',
+      promoCode: draft.promoCode || '',
+      scheduleMode: 'now',
+      scheduledFor: '',
+      rideInstructions: '',
+      savedLocations: [],
+      fleetDrivers: [],
+      routeData: {
+        distanceMeters: 2200,
+        durationSeconds: 360,
+        distanceText: '2.2 km',
+        durationText: '6 mins',
+        encodedPolyline: '',
+        mode: 'haversine_fallback',
+      },
+      categories: [
+        { id: 'Economy', name: 'Economy', capacity: 4, estimatedArrivalMin: 2, estimatedFare: 5.1, description: 'Affordable everyday electric and hybrid sedans.' },
+        { id: 'Comfort', name: 'Comfort', capacity: 4, estimatedArrivalMin: 3, estimatedFare: 6.9, description: 'Extra legroom and newer climate-controlled cabins.' },
+        { id: 'Business', name: 'Business', capacity: 4, estimatedArrivalMin: 4, estimatedFare: 9.8, description: 'Executive black-car service with quiet cabin preference.' },
+        { id: 'Premium', name: 'Premium', capacity: 4, estimatedArrivalMin: 5, estimatedFare: 12.9, description: 'Flagship luxury sedans with white-glove hospitality.' },
+        { id: 'XL', name: 'XL', capacity: 6, estimatedArrivalMin: 5, estimatedFare: 9.0, description: 'Spacious SUVs and vans for up to 6 passengers.' },
+      ],
+      submitting: false,
+      errorMsg: '',
     };
   },
- computed:{
-      booking() {
-        return this.$store.getters.booking;
-      },
-      fullnamegetter(){
-        return this.$store.getters.full_name;
-      },
-      rating: {
-        get: function () {
-          return this.initialRating
-        },
-        set: function (newValue) {
-          if (!this.driver || !this.driver.driver_id) return;
-          const newRateObject = {
-            "rate": {
-              "driver_id": this.driver.driver_id,
-              "customer_rating": newValue
-            }
-          }
-          this.$store.dispatch('pushRating', newRateObject);
-        }
-      },
-      initialRating(){
-        return this.$store.getters.rating
-      },
-      driver(){
-        return this.$store.getters.driver;
-      },
-      diverMatrix(){
-        return this.$store.getters.driverMatrix;
-      },
-      phonegetter(){
-        return this.$store.getters.phone;
-      },
-      user(){ return {
-          fullname: this.fullnamegetter,
-          phone: this.phonegetter
-        }
-      },
-      pickupgetter(){
-        return this.$store.getters.pickup;
-      },
-      destinationgetter(){
-        return this.$store.getters.destination;
-      },
-      markers(){
-        return [
-          { position: this.pickupgetter },
-          { position: this.destinationgetter }
-        ]
-      },
-      validMarkers(){
-        return this.markers.filter(m => m && m.position && m.position.lat != null && m.position.lng != null);
-      },
-      center(){
-        return this.$store.getters.pickup;
-      }
-   },
-  mounted() {
-    this.$store.dispatch('clearBooking')
-    this.geolocate();
+  computed: {
+    isAuthenticated() {
+      return this.$store.getters.isAuthenticated;
+    },
+    wallet() {
+      return this.$store.getters.wallet;
+    },
+    selectedFare() {
+      const cat = this.categories.find((c) => c.id === this.selectedCategory) || this.categories[0];
+      return Number(cat ? cat.estimatedFare : 5.0);
+    },
   },
-
-  methods: {
-    setPlace(place) {
-      this.destinationPlace = place;
-      this.bookingError = '';
-    },
-    setCurrentPlace(place){
-      this.currentPlace = place;
-      this.bookingError = '';
-    },
-    setPickupAddress(){
-      if (this.currentPlace && this.currentPlace.geometry) {
-         let center = {
-          lat: this.currentPlace.geometry.location.lat(),
-          lng: this.currentPlace.geometry.location.lng()
-        };
-        this.$store.dispatch('pickup', center)
-        if (this.destinationgetter) {
-          this.getRoute();
-          this.getDistance();
-        }
-       } else {
-         const inputEl = this.$refs.pickupInput && this.$refs.pickupInput.$el;
-         const text = inputEl && inputEl.value ? inputEl.value.trim() : 'Tartu City Center';
-         this.$store.dispatch('setBookerAddress', text);
-         if (this.destinationgetter) {
-           this.computeFallbackBooking(text, null);
-         }
-       }
-    },
-    getDistance(){
-      if (!this.markers[0].position || !this.markers[1].position) return;
-      if (typeof google !== 'undefined' && google.maps && google.maps.DistanceMatrixService) {
-        try {
-          var service = new google.maps.DistanceMatrixService();
-          service.getDistanceMatrix(
-            {
-              origins: [new google.maps.LatLng(this.markers[0].position.lat, this.markers[0].position.lng)],
-              destinations: [new google.maps.LatLng(this.markers[1].position.lat, this.markers[1].position.lng)],
-              travelMode: 'DRIVING'
-            }, this.distanceMatrixCallBack);
-          return;
-        } catch (e) {
-          // fallback below
-        }
-      }
-      this.computeFallbackBooking();
-    },
-    distanceMatrixCallBack(response){
-      if (response && response.rows && response.rows[0] && response.rows[0].elements && response.rows[0].elements[0] && response.rows[0].elements[0].status === 'OK') {
-        this.$store.dispatch('setBookTripData', response);
-      } else {
-        this.computeFallbackBooking();
-      }
-    },
-    computeFallbackBooking(originLabel, destLabel) {
-      const p = this.pickupgetter || { lat: 58.3780, lng: 26.7290 };
-      const d = this.destinationgetter || { lat: 58.3852, lng: 26.7350 };
-      const R = 6371;
-      const dLat = ((d.lat - p.lat) * Math.PI) / 180;
-      const dLng = ((d.lng - p.lng) * Math.PI) / 180;
-      const a = Math.sin(dLat / 2) ** 2 + Math.cos((p.lat * Math.PI) / 180) * Math.cos((d.lat * Math.PI) / 180) * Math.sin(dLng / 2) ** 2;
-      const km = Math.max(0.5, R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a)));
-      const mins = Math.max(2, Math.round((km / 35) * 60));
-
-      const pickupEl = this.$refs.pickupInput && this.$refs.pickupInput.$el;
-      const destEl = this.$refs.destInput && this.$refs.destInput.$el;
-      const orig = originLabel || (pickupEl && pickupEl.value) || this.$store.state.booking.bookersLocation || 'Tartu Pickup';
-      const dest = destLabel || (destEl && destEl.value) || 'Tartu Destination';
-
-      this.$store.dispatch('setBookTripData', {
-        originAddresses: [orig],
-        destinationAddresses: [dest],
-        rows: [{
-          elements: [{
-            distance: { text: `${km.toFixed(1)} km` },
-            duration: { text: `${mins} mins` }
-          }]
-        }]
-      });
-    },
-    getRoute () {
-      if (!this.markers[0].position || !this.markers[1].position) return;
-      if (typeof google === 'undefined' || !google.maps || !google.maps.DirectionsService || !this.$refs.mapcanvas || !this.$refs.mapcanvas.$mapObject) {
-        return;
-      }
-      try {
-        let newInstance = new google.maps.DirectionsService()
-        let directionsDisplay = new google.maps.DirectionsRenderer()
-        directionsDisplay.setMap(null)
-        directionsDisplay.setMap(this.$refs.mapcanvas.$mapObject)
-        newInstance.route({
-          origin: new google.maps.LatLng(this.markers[0].position.lat, this.markers[0].position.lng),
-          destination: new google.maps.LatLng(this.markers[1].position.lat, this.markers[1].position.lng),
-          travelMode: 'DRIVING'
-        }, function (response, status) {
-          if (status === 'OK') {
-            directionsDisplay.setDirections(null)
-            directionsDisplay.setDirections(response)
-          }
-        })
-      } catch (e) {
-        console.warn('Directions unavailable:', e);
-      }
-    },
-    addMarker() {
-      this.bookingError = '';
-      if (this.destinationPlace && this.destinationPlace.geometry) {
-        let destination = {
-          lat: this.destinationPlace.geometry.location.lat(),
-          lng: this.destinationPlace.geometry.location.lng()
-        };
-        this.$store.dispatch('destination', destination)
-        this.getRoute();
-        this.getDistance();
-      } else {
-        const destEl = this.$refs.destInput && this.$refs.destInput.$el;
-        const text = destEl && destEl.value ? destEl.value.trim() : '';
-        if (!text) {
-          this.bookingError = 'Please enter a destination address first.';
-          return;
-        }
-        // Fallback destination offset near Tartu when Google Places autocomplete isn't active
-        const p = this.pickupgetter || { lat: 58.3780, lng: 26.7290 };
-        this.$store.dispatch('destination', { lat: p.lat + 0.015, lng: p.lng + 0.018 });
-        this.computeFallbackBooking(null, text);
-      }
-    },
-    geolocate: function() {
-      if (!navigator.geolocation) {
-        this.$store.dispatch('setBookerAddress', 'Tartu, Estonia');
-        return;
-      }
-      navigator.geolocation.getCurrentPosition(position => {
-        let center = {
-          lat: position.coords.latitude,
-          lng: position.coords.longitude
-        };
-        this.$store.dispatch('pickup', center)
-        this.getAddress()
-      }, () => {
-        this.$store.dispatch('setBookerAddress', 'Tartu, Estonia');
-      });
-    },
-    getAddress(){
-      if (typeof google !== 'undefined' && google.maps && google.maps.Geocoder) {
-        try {
-          let google_maps_geocoder = new google.maps.Geocoder();
-          google_maps_geocoder.geocode(
-            { 'latLng': this.center },
-            (results, status) => {
-              if (status === 'OK' && results && results[0]) {
-                this.$store.dispatch('setBookerAddress', results[0].formatted_address);
-              } else {
-                this.$store.dispatch('setBookerAddress', `${this.center.lat.toFixed(4)}, ${this.center.lng.toFixed(4)}`);
-              }
-            }
-          );
-          return;
-        } catch (e) {
-          // fallback below
-        }
-      }
-      this.$store.dispatch('setBookerAddress', `${this.center.lat.toFixed(4)}, ${this.center.lng.toFixed(4)}`);
-    },
-    bookTaxi(){
-      this.bookingError = '';
-      if (!this.$store.getters.destination) {
-        this.addMarker();
-        if (!this.$store.getters.destination) {
-          return;
-        }
-      }
-      const bookingInfo = this.$store.getters.booking || {
-        distance: '2.2 km',
-        duration: '5 mins',
-        originAddresses: 'Tartu Pickup',
-        destinationAddresses: 'Tartu Destination'
-      };
-      let bookinglatlng = { "booking": {
-        req_lat: this.$store.getters.pickup.lat,
-        req_long: this.$store.getters.pickup.lng,
-        dest_lat: this.$store.getters.destination.lat,
-        dest_long: this.$store.getters.destination.lng,
-        customer_name: this.user.fullname,
-        customer_mobile_number: this.user.phone,
-        ...bookingInfo
-      }};
-      this.$store.dispatch('bookTrip', bookinglatlng);
-    },
-    ratingChange(rating){
-      console.log(rating)
+  mounted() {
+    this.calculateRoute();
+    if (this.isAuthenticated) {
+      this.loadUserExtras();
     }
-  }
+  },
+  methods: {
+    async loadUserExtras() {
+      try {
+        const [locs, drivers] = await Promise.all([
+          apiRequest('/users/saved-locations'),
+          this.$store.dispatch('booking/fetchDrivers'),
+        ]);
+        this.savedLocations = locs.data || [];
+        this.fleetDrivers = drivers || [];
+      } catch {
+        // Ignore when guest
+      }
+    },
+    onPickupSelect(place) {
+      this.pickupAddress = place.address;
+      this.pickupLat = place.lat;
+      this.pickupLng = place.lng;
+      this.calculateRoute();
+    },
+    onDestSelect(place) {
+      this.destinationAddress = place.address;
+      this.destinationLat = place.lat;
+      this.destinationLng = place.lng;
+      this.calculateRoute();
+    },
+    async onPickupDragged(coords) {
+      this.pickupLat = coords.lat;
+      this.pickupLng = coords.lng;
+      try {
+        const geo = await apiRequest('/maps/geocode', { method: 'POST', body: coords });
+        if (geo.address) this.pickupAddress = geo.address;
+      } catch {
+        // Keep coordinates
+      }
+      this.calculateRoute();
+    },
+    async onDestDragged(coords) {
+      this.destinationLat = coords.lat;
+      this.destinationLng = coords.lng;
+      try {
+        const geo = await apiRequest('/maps/geocode', { method: 'POST', body: coords });
+        if (geo.address) this.destinationAddress = geo.address;
+      } catch {
+        // Keep coordinates
+      }
+      this.calculateRoute();
+    },
+    applySavedAsDest(loc) {
+      this.destinationAddress = loc.address;
+      this.destinationLat = loc.lat;
+      this.destinationLng = loc.lng;
+      this.calculateRoute();
+    },
+    swapAddresses() {
+      const pAddr = this.pickupAddress;
+      const pLat = this.pickupLat;
+      const pLng = this.pickupLng;
+      this.pickupAddress = this.destinationAddress;
+      this.pickupLat = this.destinationLat;
+      this.pickupLng = this.destinationLng;
+      this.destinationAddress = pAddr;
+      this.destinationLat = pLat;
+      this.destinationLng = pLng;
+      this.calculateRoute();
+    },
+    async calculateRoute() {
+      try {
+        const route = await apiRequest('/maps/route', {
+          method: 'POST',
+          body: {
+            pickupLat: this.pickupLat,
+            pickupLng: this.pickupLng,
+            destinationLat: this.destinationLat,
+            destinationLng: this.destinationLng,
+          },
+        });
+        this.routeData = route;
+
+        const est = await this.$store.dispatch('booking/estimateRide', {
+          pickupLat: this.pickupLat,
+          pickupLng: this.pickupLng,
+          destinationLat: this.destinationLat,
+          destinationLng: this.destinationLng,
+          distanceMeters: route.distanceMeters,
+          durationSeconds: route.durationSeconds,
+          promoCode: this.promoCode,
+        });
+        if (est && Array.isArray(est.categories)) {
+          this.categories = est.categories;
+        }
+      } catch (err) {
+        if (err.data && err.data.fallback) {
+          this.routeData = err.data.fallback;
+          if (err.data.fallback.categories) {
+            this.categories = err.data.fallback.categories;
+          }
+        }
+      }
+    },
+    async confirmBooking() {
+      this.errorMsg = '';
+      if (!this.isAuthenticated) {
+        this.$store.commit('booking/SET_DRAFT_TRIP', {
+          pickupAddress: this.pickupAddress,
+          pickupLat: this.pickupLat,
+          pickupLng: this.pickupLng,
+          destinationAddress: this.destinationAddress,
+          destinationLat: this.destinationLat,
+          destinationLng: this.destinationLng,
+          vehicleCategory: this.selectedCategory,
+          promoCode: this.promoCode,
+        });
+        this.$router.push('/login');
+        return;
+      }
+
+      this.submitting = true;
+      try {
+        const res = await this.$store.dispatch('booking/bookRide', {
+          originAddresses: this.pickupAddress,
+          destinationAddresses: this.destinationAddress,
+          req_lat: this.pickupLat,
+          req_long: this.pickupLng,
+          dest_lat: this.destinationLat,
+          dest_long: this.destinationLng,
+          distanceMeters: this.routeData.distanceMeters,
+          durationSeconds: this.routeData.durationSeconds,
+          distance: this.routeData.distanceText,
+          duration: this.routeData.durationText,
+          vehicleCategory: this.selectedCategory,
+          paymentMethod: this.paymentMethod,
+          promoCode: this.promoCode,
+          rideInstructions: this.rideInstructions,
+          scheduledFor: this.scheduleMode === 'later' && this.scheduledFor ? this.scheduledFor : null,
+        });
+
+        if (res.message === 'No Driver available') {
+          this.errorMsg = 'No verified drivers are currently available. Try scheduling your ride for later.';
+          return;
+        }
+
+        if (res.booking && res.booking.id) {
+          this.$router.push(`/tracking/${res.booking.id}`);
+        }
+      } catch (err) {
+        this.errorMsg = err.message || 'Unable to confirm booking';
+      } finally {
+        this.submitting = false;
+      }
+    },
+  },
 };
 </script>
+
+<style scoped>
+.tx-book-shell {
+  display: grid;
+  grid-template-columns: 480px 1fr;
+  min-height: calc(100vh - 68px);
+}
+.tx-book-panel {
+  padding: 24px;
+  border-right: 1px solid var(--tx-border);
+  background: var(--tx-surface);
+  overflow-y: auto;
+  max-height: calc(100vh - 68px);
+}
+.tx-book-map {
+  height: calc(100vh - 68px);
+  padding: 16px;
+}
+.tx-kicker {
+  font-family: var(--tx-font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--tx-accent);
+  letter-spacing: 0.08em;
+}
+.tx-tier-row {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 11px 14px;
+  background: var(--tx-surface-2);
+  border: 1px solid var(--tx-border);
+  border-radius: 12px;
+  color: var(--tx-text);
+  cursor: pointer;
+  transition: border-color 160ms ease, background-color 160ms ease;
+}
+.tx-tier-row.is-selected {
+  border-color: var(--tx-accent);
+  background: rgba(198, 255, 0, 0.08);
+}
+.tx-alert-err {
+  background: rgba(255, 92, 104, 0.14);
+  border: 1px solid rgba(255, 92, 104, 0.4);
+  color: var(--tx-error);
+  padding: 10px 14px;
+  border-radius: 10px;
+  font-size: 13.5px;
+}
+@media (max-width: 980px) {
+  .tx-book-shell { grid-template-columns: 1fr; }
+  .tx-book-panel { max-height: none; border-right: none; }
+  .tx-book-map { height: 420px; }
+}
+</style>

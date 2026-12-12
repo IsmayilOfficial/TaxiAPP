@@ -1,139 +1,119 @@
-import Vue from 'vue';
-import router from '../router';
-
-const state = {
-  status: '',
-  location: {},
-  balance: 0,
-  rating: 0,
-  no_of_rating: 0,
-  requests: []
-};
-
-const mutations = {
-  'SET_STATUS' (state, data) {
-    state.status = data
-  },
-  'SET_LOCATION' (state, data) {
-    state.location = data
-  },
-  'SET_BALANCE' (state, data) {
-    state.balance = data
-  },
-  'SET_RATING' (state, data) {
-    state.rating = data
-  },
-  'SET_NO_OF_RATING' (state, data) {
-    state.noOfRating = data
-  },
-  'SET_REQUESTS' (state, data) {
-    state.requests = data
-  }
-};
-
-const actions = {
-  driverLocation: ({ commit }, location) => {
-    
-    // if (this.getters.role === '1') return
-    Vue.http.patch('update_driver_location', location)
-      .then(data => {
-        if (data) {
-          commit('SET_LOCATION', location);
-        }
-      }, error => {
-        commit('SET_ERROR', error);
-      });
-  },
-  changeStatus: ({ commit }, status) => {
-    Vue.http.patch('update_status', status)
-      .then(data => {
-        if (data) {
-          console.log(data)
-          commit('SET_STATUS', status.location_data.status);
-        }
-      }, error => {
-        commit('SET_ERROR', error);
-      });
-  },
-  pushStatus: ({ commit }, status) => {
-    commit('SET_STATUS', status);
-  },
-  pushRating: ({ commit, dispatch }, rating) => {
-
-    Vue.http.patch('rate_driver', rating)
-      .then(data => {
-        console.log(data);
-        // commit('SET_RATING', rating);
-      }, error => {
-        dispatch('error', error);
-      });
-  },
-  refreshRequest: ({ commit, dispatch }) => {
-    
-    Vue.http.get('get_order_for_drivers')
-      .then(data => {
-        // console.log(data.body);
-        commit('SET_REQUESTS', data.body);
-      }, error => {
-        dispatch('error', error);
-      });
-  },
-  acceptRequest: ({ commit, dispatch }, id) => {
-    Vue.http.patch('accept_order',id)
-      .then(data => {
-        console.log(data);
-        dispatch('refreshRequest');
-      // commit('SET_RATING', rating);
-      }, error => {
-        commit('SET_ERROR', error);
-      });
-  },
-  rejectRequest: ({ commit, dispatch }, id) => {
-    Vue.http.patch('reject_order', id)
-      .then(data => {
-        console.log(data);
-        dispatch('refreshRequest');
-        // commit('SET_RATING', rating);
-      }, error => {
-        commit('SET_ERROR', error);
-      });
-  },
-  journeyComplete: ({ commit, dispatch }, id) => {
-    Vue.http.patch('ride_complete', id)
-      .then(data => {
-        console.log(data);
-        dispatch('refreshRequest');
-      // commit('SET_RATING', rating);
-      }, error => {
-        commit('SET_ERROR', error);
-      });
-  }
-};
-
-const getters = {
-  status: state => {
-    return state.status
-  },
-  location: state => {
-    return state.location
-  },
-  balance: state => {
-    return state.balance
-  },
-  rating: state => {
-    return state.rating
-  },
-  no_of_rating: state => {
-    return state.no_of_rating
-  },
-  requests: state => {
-    return state.requests
-  }
-};
+import { apiRequest } from '../services/api';
 
 export default {
-  state,
-  mutations,
-  actions,
-  getters
+  namespaced: true,
+  state: {
+    dashboard: null,
+    earnings: null,
+    loading: false,
+  },
+  getters: {
+    dashboard: (state) => state.dashboard,
+    earnings: (state) => state.earnings,
+    availabilityStatus: (state) =>
+      state.dashboard && state.dashboard.profile ? state.dashboard.profile.availabilityStatus : 'Available',
+  },
+  mutations: {
+    SET_DASHBOARD(state, data) {
+      state.dashboard = data;
+    },
+    SET_EARNINGS(state, data) {
+      state.earnings = data;
+    },
+    SET_LOADING(state, val) {
+      state.loading = Boolean(val);
+    },
+  },
+  actions: {
+    async fetchDashboard({ commit }) {
+      commit('SET_LOADING', true);
+      try {
+        const res = await apiRequest('/driver/dashboard');
+        commit('SET_DASHBOARD', res);
+        return res;
+      } finally {
+        commit('SET_LOADING', false);
+      }
+    },
+    async fetchEarnings({ commit }) {
+      const res = await apiRequest('/driver/earnings');
+      commit('SET_EARNINGS', res);
+      return res;
+    },
+    async updateStatus({ dispatch }, status) {
+      const res = await apiRequest('/update_status', {
+        method: 'PATCH',
+        body: { location_data: { status } },
+      });
+      await dispatch('fetchDashboard');
+      return res;
+    },
+    async updateLocation(_ctx, { latitude, longitude }) {
+      return apiRequest('/update_driver_location', {
+        method: 'PATCH',
+        body: { location_data: { latitude, longitude } },
+      });
+    },
+    async acceptOrder({ dispatch }, bookingId) {
+      const res = await apiRequest('/accept_order', {
+        method: 'PATCH',
+        body: { booking: { id: bookingId } },
+      });
+      await dispatch('fetchDashboard');
+      return res;
+    },
+    async rejectOrder({ dispatch }, bookingId) {
+      const res = await apiRequest('/reject_order', {
+        method: 'PATCH',
+        body: { booking: { id: bookingId } },
+      });
+      await dispatch('fetchDashboard');
+      return res;
+    },
+    async updateRideStatus({ dispatch }, { id, status, reason }) {
+      const res = await apiRequest(`/bookings/${id}/status`, {
+        method: 'PATCH',
+        body: { status, reason },
+      });
+      await dispatch('fetchDashboard');
+      return res;
+    },
+    async completeRide({ dispatch }, bookingId) {
+      const res = await apiRequest('/ride_complete', {
+        method: 'PATCH',
+        body: { booking: { id: bookingId } },
+      });
+      await dispatch('fetchDashboard');
+      await dispatch('fetchEarnings');
+      await dispatch('refreshProfile', null, { root: true });
+      return res;
+    },
+    async updateVehicle({ dispatch }, vehicleData) {
+      const res = await apiRequest('/driver/vehicle', {
+        method: 'PATCH',
+        body: vehicleData,
+      });
+      await dispatch('fetchDashboard');
+      return res;
+    },
+    async updateDriverProfile({ dispatch }, profileData) {
+      const res = await apiRequest('/driver/profile', {
+        method: 'PATCH',
+        body: profileData,
+      });
+      await dispatch('fetchDashboard');
+      await dispatch('refreshProfile', null, { root: true });
+      return res;
+    },
+    handleIncomingRequest({ dispatch, rootGetters }) {
+      if (rootGetters.role === 2) {
+        dispatch('fetchDashboard');
+      }
+    },
+    handleRealtimeBooking({ dispatch, rootGetters }) {
+      if (rootGetters.role === 2) {
+        dispatch('fetchDashboard');
+      }
+    },
+  },
 };

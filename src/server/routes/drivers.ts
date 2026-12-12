@@ -1,0 +1,441 @@
+import express from 'express';
+import { and, desc, eq, inArray } from 'drizzle-orm';
+import { db } from '../../db/index.ts';
+import { bookings, driverProfiles, transactions, users, vehicles } from '../../db/schema.ts';
+import { requireAuth, requireRole, type AuthRequest } from '../middleware/auth.ts';
+import { emitDriverLocation, getIO } from '../services/realtime.ts';
+
+const router = express.Router();
+
+const VALID_AVAILABILITY = ['Available', 'Busy', 'Off-duty', 'Invisible'];
+
+async function hydrateDriversList(viewer?: { id: number; role: string }) {
+  const profiles = await db.select().from(driverProfiles);
+  const allUsers = await db.select().from(users).where(eq(users.role, 'driver'));
+  const allVehicles = await db.select().from(vehicles);
+
+  const userMap = new Map(allUsers.map((u) => [u.id, u]));
+  const vehicleMap = new Map<number, typeof vehicles.$inferSelect>();
+  for (const v of allVehicles) {
+    if (v.isActive || !vehicleMap.has(v.driverProfileId)) {
+      vehicleMap.set(v.driverProfileId, v);
+    }
+  }
+
+  return profiles.map((p) => {
+    const u = userMap.get(p.userId);
+    const v = vehicleMap.get(p.id);
+    const canViewPrivate =
+      viewer && (viewer.role === 'admin' || viewer.role === 'operator' || viewer.id === p.userId);
+
+    return {
+      id: p.id,
+      driver_id: p.userId,
+      driverId: p.userId,
+      driver_name: u ? u.fullName : 'Driver',
+      fullName: u ? u.fullName : 'Driver',
+      email: canViewPrivate && u ? u.email : undefined,
+      driver_mobile_num: canViewPrivate && u ? u.mobileNumber : undefined,
+      mobileNumber: canViewPrivate && u ? u.mobileNumber : undefined,
+      avatarUrl: u ? u.avatarUrl : '',
+      licenseNumber: canViewPrivate ? p.licenseNumber : undefined,
+      verificationStatus: p.verificationStatus,
+      status: p.availabilityStatus,
+      availabilityStatus: p.availabilityStatus,
+      driver_lat_long: { coordinates: [p.longitude, p.latitude] },
+      latitude: p.latitude,
+      longitude: p.longitude,
+      average_rating: p.averageRating,
+      averageRating: p.averageRating,
+      number_who_rated: p.ratingCount,
+      ratingCount: p.ratingCount,
+      acceptanceRate: p.acceptanceRate,
+      totalRides: p.totalRides,
+      vehicle: v || null,
+    };
+  });
+}
+
+router.get('/get_drivers', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const data = await hydrateDriversList(req.currentUser);
+    res.json({ data });
+  } catch (err) {
+    console.error('Get drivers error:', err);
+    res.status(500).json({ error: 'Unable to fetch drivers' });
+  }
+});
+
+router.get('/fetch_driver', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const driverId = Number(req.query['driver_id'] || (req.body && req.body.driver_id));
+    if (!driverId) {
+      res.status(400).json({ error: 'driver_id is required' });
+      return;
+    }
+    const list = await hydrateDriversList(req.currentUser);
+    const match = list.find((d) => d.driverId === driverId);
+    if (!match) {
+      res.status(404).json({ error: 'Driver not found' });
+      return;
+    }
+    res.json(match);
+  } catch (err) {
+    console.error('Fetch driver error:', err);
+    res.status(500).json({ error: 'Unable to fetch driver' });
+  }
+});
+
+router.patch('/update_driver_location', requireAuth, requireRole('driver'), async (req: AuthRequest, res) => {
+  try {
+    const params = (req.body && req.body.location_data) || req.body || {};
+    const lat = Number(params.latitude);
+    const lng = Number(params.longitude);
+
+    if (Number.isNaN(lat) || Number.isNaN(lng) || lat < -90 || lat > 90 || lng < -180 || lng > 180) {
+      res.status(422).json({ error: 'Valid latitude and longitude are required' });
+      return;
+    }
+
+    const [updated] = await db
+      .update(driverProfiles)
+      .set({ latitude: lat, longitude: lng, updatedAt: new Date() })
+      .where(eq(driverProfiles.userId, req.currentUser!.id))
+      .returning();
+
+    if (!updated) {
+      res.status(404).json({ error: 'Driver profile not found' });
+      return;
+    }
+
+    const activeBookings = await db
+      .select({ id: bookings.id })
+      .from(bookings)
+      .where(
+        and(
+          eq(bookings.driverId, req.currentUser!.id),
+          inArray(bookings.status, ['MATCHING', 'ACCEPTED', 'DRIVER_ARRIVING', 'DRIVER_ARRIVED', 'IN_PROGRESS'])
+        )
+      );
+
+    emitDriverLocation(
+      req.currentUser!.id,
+      { latitude: lat, longitude: lng, status: updated.availabilityStatus },
+      activeBookings.map((b) => b.id)
+    );
+
+    res.json({ status: 'ok', message: 'updated sucessfully', latitude: lat, longitude: lng });
+  } catch (err) {
+    console.error('Update driver location error:', err);
+    res.status(500).json({ error: 'Unable to update driver location' });
+  }
+});
+
+router.patch('/update_status', requireAuth, requireRole('driver'), async (req: AuthRequest, res) => {
+  try {
+    const params = (req.body && req.body.location_data) || req.body || {};
+    const status = String(params.status || '').trim();
+    if (!VALID_AVAILABILITY.includes(status)) {
+      res.status(422).json({ error: `Invalid status. Allowed: ${VALID_AVAILABILITY.join(', ')}` });
+      return;
+    }
+
+    const [updated] = await db
+      .update(driverProfiles)
+      .set({ availabilityStatus: status, updatedAt: new Date() })
+      .where(eq(driverProfiles.userId, req.currentUser!.id))
+      .returning();
+
+    if (!updated) {
+      res.status(404).json({ error: 'Driver profile not found' });
+      return;
+    }
+
+    const io = getIO();
+    if (io) {
+      io.to('admin:ops').emit('driver:status', {
+        driverId: req.currentUser!.id,
+        status,
+      });
+    }
+
+    res.json({ status: 'ok', message: 'updated sucessfully', availabilityStatus: status });
+  } catch (err) {
+    console.error('Update status error:', err);
+    res.status(500).json({ error: 'Unable to update status' });
+  }
+});
+
+router.get('/get_order_for_drivers', requireAuth, requireRole('driver'), async (req: AuthRequest, res) => {
+  try {
+    const rows = await db
+      .select()
+      .from(bookings)
+      .where(eq(bookings.driverId, req.currentUser!.id))
+      .orderBy(desc(bookings.createdAt));
+
+    const customerIds = Array.from(new Set(rows.map((r) => r.customerId)));
+    const customers =
+      customerIds.length > 0
+        ? await db.select().from(users).where(inArray(users.id, customerIds))
+        : [];
+    const custMap = new Map(customers.map((c) => [c.id, c]));
+
+    const enriched = rows.map((b) => {
+      const c = custMap.get(b.customerId);
+      return {
+        ...b,
+        customer_name: c ? c.fullName : 'Rider',
+        customer_mobile_number: c ? c.mobileNumber : '',
+        originAddresses: b.pickupAddress,
+        destinationAddresses: b.destinationAddress,
+        distance: b.distanceText,
+        duration: b.durationText,
+        req_lat: b.pickupLat,
+        req_long: b.pickupLng,
+        dest_lat: b.destinationLat,
+        dest_long: b.destinationLng,
+        transaction_status: b.status,
+      };
+    });
+
+    res.json(enriched);
+  } catch (err) {
+    console.error('Get order for drivers error:', err);
+    res.status(500).json({ error: 'Unable to fetch driver orders' });
+  }
+});
+
+router.get('/driver/dashboard', requireAuth, requireRole('driver'), async (req: AuthRequest, res) => {
+  try {
+    const userId = req.currentUser!.id;
+    const [profile] = await db
+      .select()
+      .from(driverProfiles)
+      .where(eq(driverProfiles.userId, userId))
+      .limit(1);
+
+    if (!profile) {
+      res.status(404).json({ error: 'Driver profile not found' });
+      return;
+    }
+
+    const driverVehicles = await db
+      .select()
+      .from(vehicles)
+      .where(eq(vehicles.driverProfileId, profile.id));
+    const activeVehicle = driverVehicles.find((v) => v.isActive) || driverVehicles[0] || null;
+
+    const driverBookings = await db
+      .select()
+      .from(bookings)
+      .where(eq(bookings.driverId, userId))
+      .orderBy(desc(bookings.createdAt));
+
+    const customerIds = Array.from(new Set(driverBookings.map((b) => b.customerId)));
+    const customers =
+      customerIds.length > 0
+        ? await db.select().from(users).where(inArray(users.id, customerIds))
+        : [];
+    const custMap = new Map(customers.map((c) => [c.id, c]));
+
+    const enrichedBookings = driverBookings.map((b) => {
+      const c = custMap.get(b.customerId);
+      return {
+        ...b,
+        customerName: c ? c.fullName : 'Rider',
+        customerPhone: c ? c.mobileNumber : '',
+      };
+    });
+
+    const incomingRequests = enrichedBookings.filter((b) =>
+      ['REQUESTED', 'MATCHING'].includes(b.status)
+    );
+    const activeRide =
+      enrichedBookings.find((b) =>
+        ['ACCEPTED', 'DRIVER_ARRIVING', 'DRIVER_ARRIVED', 'IN_PROGRESS'].includes(b.status)
+      ) || null;
+
+    const earningTx = await db
+      .select()
+      .from(transactions)
+      .where(and(eq(transactions.userId, userId), eq(transactions.type, 'driver_earning')))
+      .orderBy(desc(transactions.createdAt));
+
+    const now = new Date();
+    const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    const weekStart = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
+
+    const todayEarnings = Number(
+      earningTx
+        .filter((t) => new Date(t.createdAt) >= todayStart)
+        .reduce((s, t) => s + Number(t.driverPayout || t.amount || 0), 0)
+        .toFixed(2)
+    );
+    const weeklyEarnings = Number(
+      earningTx
+        .filter((t) => new Date(t.createdAt) >= weekStart)
+        .reduce((s, t) => s + Number(t.driverPayout || t.amount || 0), 0)
+        .toFixed(2)
+    );
+    const totalEarnings = Number(
+      earningTx.reduce((s, t) => s + Number(t.driverPayout || t.amount || 0), 0).toFixed(2)
+    );
+
+    res.json({
+      profile,
+      vehicle: activeVehicle,
+      walletBalance: req.currentUser!.walletBalance,
+      stats: {
+        todayEarnings,
+        weeklyEarnings,
+        totalEarnings,
+        completedRides: profile.totalRides,
+        averageRating: profile.averageRating,
+        ratingCount: profile.ratingCount,
+        acceptanceRate: profile.acceptanceRate,
+      },
+      incomingRequests,
+      activeRide,
+      recentRides: enrichedBookings.slice(0, 12),
+    });
+  } catch (err) {
+    console.error('Driver dashboard error:', err);
+    res.status(500).json({ error: 'Unable to load driver dashboard' });
+  }
+});
+
+router.get('/driver/earnings', requireAuth, requireRole('driver'), async (req: AuthRequest, res) => {
+  try {
+    const userId = req.currentUser!.id;
+    const txRows = await db
+      .select()
+      .from(transactions)
+      .where(and(eq(transactions.userId, userId), eq(transactions.type, 'driver_earning')))
+      .orderBy(desc(transactions.createdAt));
+
+    const now = new Date();
+    const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    const weekStart = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
+    const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
+
+    const sumRange = (since: Date) => {
+      const subset = txRows.filter((t) => new Date(t.createdAt) >= since);
+      const payout = subset.reduce((s, t) => s + Number(t.driverPayout || t.amount || 0), 0);
+      const commission = subset.reduce((s, t) => s + Number(t.platformCommission || 0), 0);
+      return {
+        rides: subset.length,
+        gross: Number((payout + commission).toFixed(2)),
+        commission: Number(commission.toFixed(2)),
+        netPayout: Number(payout.toFixed(2)),
+      };
+    };
+
+    res.json({
+      walletBalance: req.currentUser!.walletBalance,
+      daily: sumRange(todayStart),
+      weekly: sumRange(weekStart),
+      monthly: sumRange(monthStart),
+      transactions: txRows,
+    });
+  } catch (err) {
+    console.error('Driver earnings error:', err);
+    res.status(500).json({ error: 'Unable to fetch earnings' });
+  }
+});
+
+router.patch('/driver/profile', requireAuth, requireRole('driver'), async (req: AuthRequest, res) => {
+  try {
+    const { licenseNumber, fullName, mobileNumber } = req.body || {};
+    const userId = req.currentUser!.id;
+
+    if (fullName || mobileNumber) {
+      await db
+        .update(users)
+        .set({
+          fullName: fullName ? String(fullName).trim() : req.currentUser!.fullName,
+          mobileNumber: mobileNumber ? String(mobileNumber).trim() : req.currentUser!.mobileNumber,
+          updatedAt: new Date(),
+        })
+        .where(eq(users.id, userId));
+    }
+
+    if (licenseNumber) {
+      await db
+        .update(driverProfiles)
+        .set({ licenseNumber: String(licenseNumber).trim(), updatedAt: new Date() })
+        .where(eq(driverProfiles.userId, userId));
+    }
+
+    res.json({ status: 'ok', message: 'Driver profile updated' });
+  } catch (err) {
+    console.error('Driver profile update error:', err);
+    res.status(500).json({ error: 'Unable to update driver profile' });
+  }
+});
+
+router.patch('/driver/vehicle', requireAuth, requireRole('driver'), async (req: AuthRequest, res) => {
+  try {
+    const userId = req.currentUser!.id;
+    const [profile] = await db
+      .select()
+      .from(driverProfiles)
+      .where(eq(driverProfiles.userId, userId))
+      .limit(1);
+    if (!profile) {
+      res.status(404).json({ error: 'Driver profile not found' });
+      return;
+    }
+
+    const { make, model, year, color, plateNumber, category, capacity } = req.body || {};
+    const existing = await db
+      .select()
+      .from(vehicles)
+      .where(eq(vehicles.driverProfileId, profile.id))
+      .limit(1);
+
+    const validCategory = ['Economy', 'Comfort', 'Business', 'Premium', 'XL'].includes(category)
+      ? category
+      : existing[0]?.category || 'Economy';
+
+    if (existing[0]) {
+      const [updated] = await db
+        .update(vehicles)
+        .set({
+          make: make ? String(make).trim() : existing[0].make,
+          model: model ? String(model).trim() : existing[0].model,
+          year: Number(year) || existing[0].year,
+          color: color ? String(color).trim() : existing[0].color,
+          plateNumber: plateNumber ? String(plateNumber).trim().toUpperCase() : existing[0].plateNumber,
+          category: validCategory,
+          capacity: Number(capacity) || (validCategory === 'XL' ? 6 : 4),
+        })
+        .where(eq(vehicles.id, existing[0].id))
+        .returning();
+      res.json({ vehicle: updated });
+      return;
+    }
+
+    const [created] = await db
+      .insert(vehicles)
+      .values({
+        driverProfileId: profile.id,
+        make: String(make || 'Škoda'),
+        model: String(model || 'Enyaq iV'),
+        year: Number(year) || 2024,
+        color: String(color || 'Obsidian Black'),
+        plateNumber: String(plateNumber || 'EV 2025').toUpperCase(),
+        category: validCategory,
+        capacity: Number(capacity) || (validCategory === 'XL' ? 6 : 4),
+        isActive: true,
+      })
+      .returning();
+
+    res.json({ vehicle: created });
+  } catch (err) {
+    console.error('Driver vehicle update error:', err);
+    res.status(500).json({ error: 'Unable to update vehicle information' });
+  }
+});
+
+export default router;

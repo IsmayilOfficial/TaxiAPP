@@ -1,61 +1,106 @@
 <template>
-  <v-app id="inspire">
-    <v-content>
-      <v-container fluid >
-        <v-layout align-center justify-center>
-          <v-flex xs12 sm8 md4>
-            <v-card class="elevation-12">
-              <v-toolbar dark color="dark">
-                <v-toolbar-title>User Registeration form</v-toolbar-title>
-                 <v-spacer></v-spacer>
-                <v-btn depressed large to="/login" color="primary">Login</v-btn>
-              </v-toolbar>
-              <v-card-text>
-                <v-alert v-if="error" :value="true" type="error" class="mb-3">{{ error }}</v-alert>
-                <v-form>
-                  <v-text-field prepend-icon="email" v-model="user.email" name="email" label="Email" type="email"></v-text-field>
-                  <v-text-field prepend-icon="person" v-model="user.full_name" name="fullname" label="Full Name" type="text"></v-text-field>
-                  <v-text-field prepend-icon="phone" v-model="user.mobile_number" name="telephone" label="Telephone" type="text"></v-text-field>
-                  <v-text-field id="password" prepend-icon="lock" v-model="user.password" name="password" label="Password" type="password"></v-text-field>
-                  <v-text-field id="password_confirmation" v-model="user.password_confirmation"  prepend-icon="lock" name="password_confirmation" label="Confirm Password" type="password"></v-text-field>
-                </v-form>
-              </v-card-text>
-              <v-card-actions>
-                <v-spacer></v-spacer>
-                <v-btn @click="register" color="primary">Register</v-btn>
-              </v-card-actions>
-            </v-card>
-          </v-flex>
-        </v-layout>
-      </v-container>
-    </v-content>
-  </v-app>
+  <div class="tx-container tx-page" style="display: flex; align-items: center; justify-content: center;">
+    <div class="tx-card tx-card-elevated" style="width: 100%; max-width: 480px; padding: 28px;">
+      <div class="tx-kicker">RIDER ONBOARDING</div>
+      <h1 style="font-size: 28px; margin: 4px 0 6px;">Create a Rider Account</h1>
+      <p class="tx-muted" style="font-size: 14px; margin: 0 0 22px;">
+        Start with €25.00 in starter wallet credit and instant access to all 5 fleet tiers.
+      </p>
+
+      <div v-if="errorMsg" class="tx-alert-err">{{ errorMsg }}</div>
+
+      <form @submit.prevent="submitRegister" style="display: flex; flex-direction: column; gap: 14px;">
+        <div>
+          <label class="tx-label">Full Name</label>
+          <input v-model.trim="fullName" type="text" required class="tx-input" placeholder="Elena Kask" />
+        </div>
+        <div>
+          <label class="tx-label">Email Address</label>
+          <input v-model.trim="email" type="email" required class="tx-input" placeholder="rider@example.com" />
+        </div>
+        <div>
+          <label class="tx-label">Mobile Number</label>
+          <input v-model.trim="mobileNumber" type="tel" required class="tx-input" placeholder="+372 555 0199" />
+        </div>
+        <div class="tx-grid-2">
+          <div>
+            <label class="tx-label">Password</label>
+            <input v-model="password" type="password" required minlength="6" class="tx-input" placeholder="Min 6 chars" />
+          </div>
+          <div>
+            <label class="tx-label">Confirm Password</label>
+            <input v-model="passwordConfirmation" type="password" required minlength="6" class="tx-input" placeholder="Repeat" />
+          </div>
+        </div>
+
+        <button type="submit" class="tx-btn tx-btn-primary" :disabled="loading" style="width: 100%; margin-top: 6px;">
+          {{ loading ? 'Creating Account...' : 'Create Rider Account' }}
+        </button>
+      </form>
+
+      <div class="tx-muted" style="font-size: 13.5px; text-align: center; margin-top: 20px;">
+        Already registered? <router-link to="/login" style="color: var(--tx-accent); font-weight: 600;">Sign in</router-link>
+      </div>
+    </div>
+  </div>
 </template>
 
 <script>
-  export default {
-    data() {
-        return { user: {
-            email: '',
-            password: '',
-            full_name: '',
-            mobile_number:'',
-            password_confirmation: '',
-            role_id: 1,
-            device_id: "1234456",
-		        wallet: 20.0
-        }
+export default {
+  name: 'RegisterUserPage',
+  data() {
+    return {
+      fullName: '',
+      email: '',
+      mobileNumber: '',
+      password: '',
+      passwordConfirmation: '',
+      loading: false,
+      errorMsg: '',
+    };
+  },
+  methods: {
+    async submitRegister() {
+      this.errorMsg = '';
+      if (this.password !== this.passwordConfirmation) {
+        this.errorMsg = 'Passwords do not match';
+        return;
+      }
+      this.loading = true;
+      try {
+        await this.$store.dispatch('registerUser', {
+          full_name: this.fullName,
+          email: this.email,
+          mobile_number: this.mobileNumber,
+          password: this.password,
+          password_confirmation: this.passwordConfirmation,
+          role_id: 1,
+        });
+      } catch (err) {
+        this.errorMsg = err.message || 'Registration failed';
+      } finally {
+        this.loading = false;
       }
     },
-    computed: {
-      error() {
-        return this.$store.getters.error;
-      }
-    },
-    methods: {
-       register(){
-          this.$store.dispatch('registerUser', this._data);
-       }
-    }
-  }
+  },
+};
 </script>
+
+<style scoped>
+.tx-kicker {
+  font-family: var(--tx-font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--tx-accent);
+  letter-spacing: 0.08em;
+}
+.tx-alert-err {
+  background: rgba(255, 92, 104, 0.14);
+  border: 1px solid rgba(255, 92, 104, 0.4);
+  color: var(--tx-error);
+  padding: 10px 14px;
+  border-radius: 10px;
+  font-size: 13.5px;
+  margin-bottom: 14px;
+}
+</style>

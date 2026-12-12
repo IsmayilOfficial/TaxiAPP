@@ -1,153 +1,525 @@
 <template>
-  <v-app id="inspire">
-    <v-layout>
-      <v-flex xs12 sm12 >
-        <v-card>
+  <div class="tx-container tx-page">
+    <div v-if="loading && !dash" class="tx-skeleton" style="height: 320px;"></div>
 
-         <v-container fill-height fluid>
-              <v-layout fill-height>
-                <v-flex xs12 align-end flexbox>
-                  <span class="headline">Driver Status</span>
-                  <v-flex xs12 sm6 d-flex>
-                    <v-select
-                      :items="items"
-                      label="Change Status"
-                      outline
-                      v-model="status"
-                      @change="onStatusChange"
-                    ></v-select>
-                  </v-flex>
-                </v-flex>
-              </v-layout>
-            </v-container>
-          <v-card-actions>
-            <v-btn @click="refresh" x-large color="primary">Refresh Request</v-btn>
-          </v-card-actions>
-          <v-card-title>
-            <v-data-table
-                :headers="headers"
-                :items="requests"
-                class="elevation-1"
-                v-if="requests && requests.length>0"
-              >
-                <template slot="items" slot-scope="props">
-                  <td >{{ props.item.originAddresses }}</td>
-                  <td >{{ props.item.destinationAddresses }}</td>
-                  <td >{{ props.item.customer_mobile_number }}</td>
-                  <td class="text-xs-right">
-                    <v-btn v-if="props.item.transaction_status === 'accepted'" @click="journeyComplete(props.item.id, props.item.distance || '2.2 km', props.item.customer_id)" color="info">Close Transaction</v-btn>
-                    <v-btn v-if="props.item.transaction_status === 'requesting'" @click="acceptRequest(props.item.id)" color="success">Accept</v-btn>
-                    <v-btn v-if="props.item.transaction_status === 'requesting'" @click="rejectRequest(props.item.id)" color="error">Reject</v-btn>
-                  </td>
-                </template>
-              </v-data-table>
+    <template v-else-if="dash">
+      <!-- Driver Header & Persistent Availability -->
+      <div class="tx-drv-head">
+        <div>
+          <div class="tx-kicker">
+            DRIVER CONSOLE · {{ dash.profile.verificationStatus.toUpperCase() }}
+          </div>
+          <h1 style="font-size: 28px; margin: 4px 0 2px;">{{ userName }}</h1>
+          <div class="tx-muted" style="font-size: 13.5px;">
+            <span v-if="dash.vehicle">
+              {{ dash.vehicle.make }} {{ dash.vehicle.model }} · {{ dash.vehicle.plateNumber }} ({{ dash.vehicle.category }})
+            </span>
+            <span v-else>No active vehicle configured</span>
+          </div>
+        </div>
 
-          </v-card-title>
+        <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
+          <button type="button" class="tx-btn tx-btn-secondary tx-btn-sm" @click="syncBrowserGps">
+            <i class="material-icons" style="font-size: 16px;">my_location</i>
+            Sync GPS
+          </button>
 
-        </v-card>
-      </v-flex>
-    </v-layout>
-  </v-app>
+          <select
+            :value="dash.profile.availabilityStatus"
+            class="tx-select"
+            style="width: auto; min-width: 150px;"
+            @change="changeAvailability($event.target.value)"
+          >
+            <option value="Available">Available</option>
+            <option value="Busy">Busy</option>
+            <option value="Off-duty">Off-duty</option>
+            <option value="Invisible">Invisible</option>
+          </select>
+        </div>
+      </div>
 
+      <div v-if="dash.profile.verificationStatus !== 'verified'" class="tx-card" style="margin-bottom: 18px; border-color: var(--tx-warning);">
+        <strong>Verification Pending:</strong>
+        <span class="tx-muted" style="margin-left: 6px; font-size: 13.5px;">
+          Your license ({{ dash.profile.licenseNumber }}) is awaiting operations verification before automated dispatch assigns new riders.
+        </span>
+      </div>
+
+      <!-- Sub-navigation Tabs -->
+      <div class="tx-tabs">
+        <button type="button" class="tx-tab" :class="{ 'is-active': activeTab === 'dispatch' }" @click="activeTab = 'dispatch'">
+          Dispatch &amp; Active Ride
+        </button>
+        <button type="button" class="tx-tab" :class="{ 'is-active': activeTab === 'earnings' }" @click="openEarnings">
+          Earnings &amp; Payouts
+        </button>
+        <button type="button" class="tx-tab" :class="{ 'is-active': activeTab === 'profile' }" @click="activeTab = 'profile'">
+          Driver &amp; Vehicle Profile
+        </button>
+      </div>
+
+      <!-- TAB 1: DISPATCH & ACTIVE RIDE -->
+      <div v-if="activeTab === 'dispatch'">
+        <!-- KPI Cards -->
+        <div class="tx-grid-4" style="margin-bottom: 20px;">
+          <div class="tx-card">
+            <div class="tx-label">Today's Payout</div>
+            <div class="tx-num" style="font-size: 26px; font-weight: 700; color: var(--tx-accent);">
+              €{{ Number(dash.stats.todayEarnings).toFixed(2) }}
+            </div>
+          </div>
+          <div class="tx-card">
+            <div class="tx-label">Weekly Payout</div>
+            <div class="tx-num" style="font-size: 26px; font-weight: 700;">
+              €{{ Number(dash.stats.weeklyEarnings).toFixed(2) }}
+            </div>
+          </div>
+          <div class="tx-card">
+            <div class="tx-label">Completed Rides</div>
+            <div class="tx-num" style="font-size: 26px; font-weight: 700;">
+              {{ dash.stats.completedRides }}
+            </div>
+          </div>
+          <div class="tx-card">
+            <div class="tx-label">Driver Rating</div>
+            <div class="tx-num" style="font-size: 26px; font-weight: 700;">
+              {{ Number(dash.stats.averageRating).toFixed(2) }} ★
+            </div>
+            <div class="tx-muted" style="font-size: 12px;">Acceptance {{ dash.stats.acceptanceRate }}%</div>
+          </div>
+        </div>
+
+        <div class="tx-grid-2">
+          <!-- Left: Incoming Requests + Active Ride Controls -->
+          <div style="display: flex; flex-direction: column; gap: 18px;">
+            <!-- Incoming Ride Requests -->
+            <div class="tx-card">
+              <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px;">
+                <h3 style="margin: 0; font-size: 18px;">Incoming Requests</h3>
+                <button type="button" class="tx-btn tx-btn-ghost tx-btn-sm" @click="refreshAll">Refresh</button>
+              </div>
+
+              <div v-if="dash.incomingRequests.length === 0" class="tx-empty">
+                No incoming requests in queue. Keep status set to <strong>Available</strong> to receive rides.
+              </div>
+              <div v-else style="display: flex; flex-direction: column; gap: 12px;">
+                <div v-for="req in dash.incomingRequests" :key="req.id" class="tx-surface-sub" style="padding: 16px;">
+                  <div style="display: flex; justify-content: space-between; align-items: center;">
+                    <span class="tx-mono" style="color: var(--tx-accent); font-weight: 700;">
+                      {{ req.bookingCode }} · {{ req.vehicleCategory }}
+                    </span>
+                    <span class="tx-num" style="font-weight: 700;">
+                      Fare €{{ Number(req.estimatedFare).toFixed(2) }}
+                    </span>
+                  </div>
+                  <div style="margin-top: 8px; font-size: 14px;">
+                    <strong>Pickup:</strong> {{ req.pickupAddress }}
+                  </div>
+                  <div style="margin-top: 4px; font-size: 14px;">
+                    <strong>Drop-off:</strong> {{ req.destinationAddress }}
+                  </div>
+                  <div class="tx-muted" style="font-size: 12.5px; margin-top: 6px;">
+                    Rider: {{ req.customerName }} · {{ req.distanceText }} · {{ req.durationText }}
+                  </div>
+                  <div style="display: flex; gap: 10px; margin-top: 12px;">
+                    <button type="button" class="tx-btn tx-btn-primary tx-btn-sm" @click="acceptReq(req.id)">
+                      Accept Dispatch
+                    </button>
+                    <button type="button" class="tx-btn tx-btn-danger tx-btn-sm" @click="rejectReq(req.id)">
+                      Decline
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Active Ride Lifecycle Manager -->
+            <div class="tx-card">
+              <h3 style="margin: 0 0 12px; font-size: 18px;">Active Trip Management</h3>
+              <div v-if="!dash.activeRide" class="tx-empty">
+                No active ride right now. Accept an incoming dispatch to manage trip stages.
+              </div>
+              <div v-else>
+                <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px;">
+                  <span class="tx-mono" style="font-weight: 700;">{{ dash.activeRide.bookingCode }}</span>
+                  <span class="tx-status-tag tx-status-tag--accent">
+                    {{ dash.activeRide.status.replace(/_/g, ' ') }}
+                  </span>
+                </div>
+                <div class="tx-surface-sub" style="padding: 14px; font-size: 13.5px;">
+                  <div><strong>Rider:</strong> {{ dash.activeRide.customerName }} ({{ dash.activeRide.customerPhone || 'No phone' }})</div>
+                  <div style="margin-top: 4px;"><strong>Pickup:</strong> {{ dash.activeRide.pickupAddress }}</div>
+                  <div style="margin-top: 4px;"><strong>Destination:</strong> {{ dash.activeRide.destinationAddress }}</div>
+                  <div v-if="dash.activeRide.rideInstructions" style="margin-top: 4px;">
+                    <strong>Note:</strong> {{ dash.activeRide.rideInstructions }}
+                  </div>
+                  <div class="tx-mono" style="margin-top: 8px; color: var(--tx-accent);">
+                    Est. Fare €{{ Number(dash.activeRide.estimatedFare).toFixed(2) }} · Est. Payout €{{ (Number(dash.activeRide.estimatedFare) * 0.85).toFixed(2) }}
+                  </div>
+                </div>
+
+                <div style="display: flex; gap: 10px; flex-wrap: wrap; margin-top: 14px;">
+                  <button
+                    v-if="dash.activeRide.status === 'ACCEPTED'"
+                    type="button"
+                    class="tx-btn tx-btn-primary"
+                    @click="advanceStatus(dash.activeRide.id, 'DRIVER_ARRIVING')"
+                  >
+                    En Route to Pickup
+                  </button>
+                  <button
+                    v-if="dash.activeRide.status === 'DRIVER_ARRIVING'"
+                    type="button"
+                    class="tx-btn tx-btn-primary"
+                    @click="advanceStatus(dash.activeRide.id, 'DRIVER_ARRIVED')"
+                  >
+                    Arrived at Pickup
+                  </button>
+                  <button
+                    v-if="dash.activeRide.status === 'DRIVER_ARRIVED'"
+                    type="button"
+                    class="tx-btn tx-btn-primary"
+                    @click="advanceStatus(dash.activeRide.id, 'IN_PROGRESS')"
+                  >
+                    Start Trip
+                  </button>
+                  <button
+                    v-if="['ACCEPTED', 'DRIVER_ARRIVING', 'DRIVER_ARRIVED', 'IN_PROGRESS'].includes(dash.activeRide.status)"
+                    type="button"
+                    class="tx-btn tx-btn-secondary"
+                    @click="completeActiveRide(dash.activeRide.id)"
+                  >
+                    Complete &amp; Settle Fare
+                  </button>
+                  <button
+                    v-if="['ACCEPTED', 'DRIVER_ARRIVING', 'DRIVER_ARRIVED'].includes(dash.activeRide.status)"
+                    type="button"
+                    class="tx-btn tx-btn-danger tx-btn-sm"
+                    @click="advanceStatus(dash.activeRide.id, 'CANCELLED')"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Right: Driver Navigation Map -->
+          <div class="tx-card" style="padding: 12px;">
+            <interactive-route-map
+              :pickup="mapPickup"
+              :destination="mapDest"
+              :driver-location="{ lat: dash.profile.latitude, lng: dash.profile.longitude }"
+              height="480px"
+            />
+            <div class="tx-muted" style="font-size: 12px; padding: 10px 6px 2px;">
+              Current driver coordinates: <span class="tx-mono">{{ dash.profile.latitude.toFixed(4) }}, {{ dash.profile.longitude.toFixed(4) }}</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- TAB 2: EARNINGS & PAYOUTS -->
+      <div v-if="activeTab === 'earnings'">
+        <div v-if="!earnings" class="tx-skeleton" style="height: 220px;"></div>
+        <template v-else>
+          <div class="tx-grid-4" style="margin-bottom: 20px;">
+            <div class="tx-card">
+              <div class="tx-label">Wallet Balance</div>
+              <div class="tx-num" style="font-size: 28px; font-weight: 700; color: var(--tx-accent);">
+                €{{ Number(earnings.walletBalance).toFixed(2) }}
+              </div>
+              <div class="tx-muted" style="font-size: 12px;">85% net share per completed trip</div>
+            </div>
+            <div class="tx-card">
+              <div class="tx-label">Today ({{ earnings.daily.rides }} rides)</div>
+              <div class="tx-num" style="font-size: 26px; font-weight: 700;">€{{ earnings.daily.netPayout.toFixed(2) }}</div>
+              <div class="tx-muted" style="font-size: 12px;">Commission: €{{ earnings.daily.commission.toFixed(2) }}</div>
+            </div>
+            <div class="tx-card">
+              <div class="tx-label">Last 7 Days ({{ earnings.weekly.rides }} rides)</div>
+              <div class="tx-num" style="font-size: 26px; font-weight: 700;">€{{ earnings.weekly.netPayout.toFixed(2) }}</div>
+              <div class="tx-muted" style="font-size: 12px;">Gross: €{{ earnings.weekly.gross.toFixed(2) }}</div>
+            </div>
+            <div class="tx-card">
+              <div class="tx-label">This Month ({{ earnings.monthly.rides }} rides)</div>
+              <div class="tx-num" style="font-size: 26px; font-weight: 700;">€{{ earnings.monthly.netPayout.toFixed(2) }}</div>
+              <div class="tx-muted" style="font-size: 12px;">Commission (15%): €{{ earnings.monthly.commission.toFixed(2) }}</div>
+            </div>
+          </div>
+
+          <div class="tx-card">
+            <h3 style="margin: 0 0 14px;">Payout Ledger</h3>
+            <div v-if="earnings.transactions.length === 0" class="tx-empty">No payout transactions recorded yet.</div>
+            <div v-else class="tx-table-wrap">
+              <table class="tx-table">
+                <thead>
+                  <tr>
+                    <th>Date</th>
+                    <th>Description</th>
+                    <th>Platform Fee (15%)</th>
+                    <th>Driver Payout (85%)</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr v-for="tx in earnings.transactions" :key="tx.id">
+                    <td class="tx-mono" style="font-size: 12px;">{{ new Date(tx.createdAt).toLocaleString() }}</td>
+                    <td>{{ tx.description }}</td>
+                    <td class="tx-num tx-muted">€{{ Number(tx.platformCommission).toFixed(2) }}</td>
+                    <td class="tx-num" style="font-weight: 700; color: var(--tx-success);">
+                      +€{{ Number(tx.driverPayout).toFixed(2) }}
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </template>
+      </div>
+
+      <!-- TAB 3: DRIVER & VEHICLE PROFILE -->
+      <div v-if="activeTab === 'profile'" class="tx-grid-2">
+        <div class="tx-card">
+          <h3 style="margin: 0 0 14px;">Driver Information</h3>
+          <form @submit.prevent="saveDriverProfile" style="display: flex; flex-direction: column; gap: 12px;">
+            <div>
+              <label class="tx-label">Full Name</label>
+              <input v-model.trim="driverForm.fullName" type="text" class="tx-input" required />
+            </div>
+            <div>
+              <label class="tx-label">Mobile Number</label>
+              <input v-model.trim="driverForm.mobileNumber" type="tel" class="tx-input" />
+            </div>
+            <div>
+              <label class="tx-label">License Number</label>
+              <input v-model.trim="driverForm.licenseNumber" type="text" class="tx-input" required />
+            </div>
+            <button type="submit" class="tx-btn tx-btn-primary" style="align-self: flex-start;">Save Driver Info</button>
+          </form>
+        </div>
+
+        <div class="tx-card">
+          <h3 style="margin: 0 0 14px;">Active Vehicle</h3>
+          <form @submit.prevent="saveVehicle" style="display: flex; flex-direction: column; gap: 12px;">
+            <div class="tx-grid-2">
+              <div>
+                <label class="tx-label">Make</label>
+                <input v-model.trim="vehicleForm.make" type="text" class="tx-input" required />
+              </div>
+              <div>
+                <label class="tx-label">Model</label>
+                <input v-model.trim="vehicleForm.model" type="text" class="tx-input" required />
+              </div>
+            </div>
+            <div class="tx-grid-3">
+              <div>
+                <label class="tx-label">Plate Number</label>
+                <input v-model.trim="vehicleForm.plateNumber" type="text" class="tx-input" required />
+              </div>
+              <div>
+                <label class="tx-label">Year</label>
+                <input v-model.number="vehicleForm.year" type="number" class="tx-input" />
+              </div>
+              <div>
+                <label class="tx-label">Color</label>
+                <input v-model.trim="vehicleForm.color" type="text" class="tx-input" />
+              </div>
+            </div>
+            <div>
+              <label class="tx-label">Fleet Category</label>
+              <select v-model="vehicleForm.category" class="tx-select">
+                <option value="Economy">Economy</option>
+                <option value="Comfort">Comfort</option>
+                <option value="Business">Business</option>
+                <option value="Premium">Premium</option>
+                <option value="XL">XL (6 Seats)</option>
+              </select>
+            </div>
+            <button type="submit" class="tx-btn tx-btn-primary" style="align-self: flex-start;">Save Vehicle</button>
+          </form>
+        </div>
+      </div>
+    </template>
+  </div>
 </template>
 
 <script>
-  export default {
-    data() {
-        return {
-          items: [ "Off-duty", "Available", "Busy", "Invisible"],
-        headers: [
-        {
-          text: 'From',
-          align: 'left',
-          sortable: false,
-          value: 'destinationAddresses'
-        },
-        { text: 'To', sortable: false, value: 'originAddresses' },
-        { text: 'Customer\'s Phone', sortable: false, value: 'customer_mobile_number' },
-        { text: ' ',  sortable: false, value: '' }
-       ]
+import InteractiveRouteMap from '../components/InteractiveRouteMap.vue';
+
+export default {
+  name: 'DriverMonitorPage',
+  components: { InteractiveRouteMap },
+  data() {
+    return {
+      activeTab: 'dispatch',
+      driverForm: { fullName: '', mobileNumber: '', licenseNumber: '' },
+      vehicleForm: { make: '', model: '', plateNumber: '', year: 2024, color: '', category: 'Economy' },
+    };
+  },
+  computed: {
+    dash() {
+      return this.$store.getters['driver/dashboard'];
+    },
+    earnings() {
+      return this.$store.getters['driver/earnings'];
+    },
+    loading() {
+      return this.$store.state.driver.loading;
+    },
+    userName() {
+      return this.$store.getters.user || 'Driver';
+    },
+    mapPickup() {
+      const target = this.dash && (this.dash.activeRide || this.dash.incomingRequests[0]);
+      if (target) return { lat: target.pickupLat, lng: target.pickupLng };
+      return { lat: 58.3801, lng: 26.7221 };
+    },
+    mapDest() {
+      const target = this.dash && (this.dash.activeRide || this.dash.incomingRequests[0]);
+      if (target) return { lat: target.destinationLat, lng: target.destinationLng };
+      return { lat: 58.3854, lng: 26.7253 };
+    },
+  },
+  watch: {
+    dash(val) {
+      if (!val) return;
+      const up = this.$store.getters.userProfile || {};
+      this.driverForm = {
+        fullName: up.fullName || '',
+        mobileNumber: up.mobileNumber || '',
+        licenseNumber: val.profile.licenseNumber || '',
+      };
+      if (val.vehicle) {
+        this.vehicleForm = { ...val.vehicle };
       }
     },
-    computed:{
-      status: {
-        get() {
-          return this.$store.getters.status;
-        },
-        set(val) {
-          this.$store.dispatch('pushStatus', val);
-        }
-      },
-      requests(){
-        return this.$store.getters.requests;
+  },
+  mounted() {
+    this.refreshAll();
+  },
+  methods: {
+    async refreshAll() {
+      try {
+        await this.$store.dispatch('driver/fetchDashboard');
+      } catch (err) {
+        this.$store.dispatch('notification/pushToast', { title: 'Driver Error', message: err.message, variant: 'error' });
       }
     },
-    mounted() {
-        this.geolocationWatching();
-        this.refresh();
+    openEarnings() {
+      this.activeTab = 'earnings';
+      this.$store.dispatch('driver/fetchEarnings');
     },
-    methods: {
-        onStatusChange(newstatus) {
-            let status = {
-                    "location_data": {
-                    "status": newstatus
-                    }};
-            this.$store.dispatch('changeStatus', status);
-        },
-        refresh(){
-          this.$store.dispatch('refreshRequest');
-        },
-        acceptRequest(id){
-          let idObject = {
-                          "booking": {
-                            "id": id
-                          }  }
-          this.$store.dispatch('acceptRequest', idObject);
-        },
-        rejectRequest(id){
-          let idObjects = {
-                            "booking": {
-                            "id": id
-                            }
-                          }
-           this.$store.dispatch('rejectRequest', idObjects);
-        },
-        journeyComplete(id, distance, customerid){
-          let idObjects =
-                {
-                    "booking": {
-                      "id": id,
-                      "distance": distance,
-                      "customer_id": customerid
-                    }
-                }
-           this.$store.dispatch('journeyComplete', idObjects);
-        },
-        geolocationWatching(){
-        if (!navigator.geolocation) {
-          this.$store.dispatch('driverLocation', {
-            "location_data": { "longitude": 26.7290, "latitude": 58.3780 }
+    async changeAvailability(status) {
+      try {
+        await this.$store.dispatch('driver/updateStatus', status);
+        this.$store.dispatch('notification/pushToast', { title: 'Status Updated', message: `Driver status set to ${status}` });
+      } catch (err) {
+        this.$store.dispatch('notification/pushToast', { title: 'Error', message: err.message, variant: 'error' });
+      }
+    },
+    syncBrowserGps() {
+      if (!navigator.geolocation) return;
+      navigator.geolocation.getCurrentPosition(
+        async (pos) => {
+          await this.$store.dispatch('driver/updateLocation', {
+            latitude: pos.coords.latitude,
+            longitude: pos.coords.longitude,
           });
-          return;
+          await this.refreshAll();
+          this.$store.dispatch('notification/pushToast', {
+            title: 'GPS Updated',
+            message: `Location broadcasted (${pos.coords.latitude.toFixed(4)}, ${pos.coords.longitude.toFixed(4)})`,
+            variant: 'success',
+          });
+        },
+        () => {
+          this.$store.dispatch('notification/pushToast', {
+            title: 'Location Denied',
+            message: 'Browser geolocation permission was not granted.',
+            variant: 'error',
+          });
         }
-        navigator.geolocation.watchPosition(position => {
-          this.$store.dispatch('driverLocation',
-                  {
-                      "location_data": {
-                      "longitude": position.coords.longitude,
-                      "latitude": position.coords.latitude
-                    }
-                  } );
-          }, (error) => {
-            console.warn('Geolocation unavailable, using Tartu default:', error);
-            this.$store.dispatch('driverLocation', {
-              "location_data": { "longitude": 26.7290, "latitude": 58.3780 }
-            });
-          }, {
-          enableHighAccuracy: true,
-          timeout: 7000,
+      );
+    },
+    async acceptReq(id) {
+      try {
+        await this.$store.dispatch('driver/acceptOrder', id);
+        this.$store.dispatch('notification/pushToast', { title: 'Dispatch Accepted', message: 'Proceed to pickup.', variant: 'success' });
+      } catch (err) {
+        this.$store.dispatch('notification/pushToast', { title: 'Accept Failed', message: err.message, variant: 'error' });
+      }
+    },
+    async rejectReq(id) {
+      await this.$store.dispatch('driver/rejectOrder', id);
+    },
+    async advanceStatus(id, status) {
+      try {
+        await this.$store.dispatch('driver/updateRideStatus', { id, status });
+      } catch (err) {
+        this.$store.dispatch('notification/pushToast', { title: 'Transition Error', message: err.message, variant: 'error' });
+      }
+    },
+    async completeActiveRide(id) {
+      try {
+        const res = await this.$store.dispatch('driver/completeRide', id);
+        this.$store.dispatch('notification/pushToast', {
+          title: 'Ride Settled',
+          message: `Payout €${Number(res.driver_amount || 0).toFixed(2)} credited to wallet.`,
+          variant: 'success',
         });
-    }
-   }
-  }
+      } catch (err) {
+        this.$store.dispatch('notification/pushToast', { title: 'Completion Failed', message: err.message, variant: 'error' });
+      }
+    },
+    async saveDriverProfile() {
+      await this.$store.dispatch('driver/updateDriverProfile', this.driverForm);
+      this.$store.dispatch('notification/pushToast', { title: 'Saved', message: 'Driver profile updated.', variant: 'success' });
+    },
+    async saveVehicle() {
+      await this.$store.dispatch('driver/updateVehicle', this.vehicleForm);
+      this.$store.dispatch('notification/pushToast', { title: 'Saved', message: 'Vehicle details updated.', variant: 'success' });
+    },
+  },
+};
 </script>
+
+<style scoped>
+.tx-kicker {
+  font-family: var(--tx-font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--tx-accent);
+  letter-spacing: 0.08em;
+}
+.tx-drv-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-end;
+  gap: 16px;
+  flex-wrap: wrap;
+  margin-bottom: 20px;
+}
+.tx-tabs {
+  display: flex;
+  gap: 8px;
+  border-bottom: 1px solid var(--tx-border);
+  padding-bottom: 12px;
+  margin-bottom: 20px;
+  flex-wrap: wrap;
+}
+.tx-tab {
+  background: transparent;
+  border: 1px solid var(--tx-border);
+  color: var(--tx-muted);
+  padding: 8px 14px;
+  border-radius: 9px;
+  font-weight: 600;
+  font-size: 13.5px;
+  cursor: pointer;
+}
+.tx-tab.is-active {
+  background: var(--tx-accent);
+  color: var(--tx-accent-ink);
+  border-color: var(--tx-accent);
+}
+</style>

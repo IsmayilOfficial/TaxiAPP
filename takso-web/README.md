@@ -1,6 +1,13 @@
 # takso-web
 
-Vue 2 + Vuetify frontend for **Tartu Takso — STRS Taxi Network**.
+Vue 2 + Vuetify + Vuex + Vue Router + Socket.IO frontend for **TAXIAPP — Next Generation Mobility Platform**.
+
+## Key Views
+
+- **Public & Auth**: `/` (`Home.vue`), `/login` (`Login.vue`), `/register` (`RegisterUser.vue`), `/register-driver` (`RegisterDriver.vue`)
+- **Customer**: `/customer` (`CustomerDashboard.vue`), `/booktaxi` (`BookTaxi.vue`), `/track/:id?` (`LiveTracking.vue`), `/history` (`RideHistory.vue`), `/profile` (`CustomerProfile.vue`)
+- **Driver**: `/driver` / `/drivermonitor` (`DriverMonitor.vue`)
+- **Operations Admin**: `/admin` (`AdminDashboard.vue`)
 
 ## Scripts
 

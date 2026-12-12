@@ -1,164 +1,114 @@
-import Vue from 'vue';
-
-function haversineKm(lat1, lng1, lat2, lng2) {
-  const R = 6371;
-  const dLat = ((lat2 - lat1) * Math.PI) / 180;
-  const dLng = ((lng2 - lng1) * Math.PI) / 180;
-  const a =
-    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
-    Math.cos((lat1 * Math.PI) / 180) *
-      Math.cos((lat2 * Math.PI) / 180) *
-      Math.sin(dLng / 2) *
-      Math.sin(dLng / 2);
-  return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-}
-
-const state = {
-  driver: null,
-  driverMatrix: null,
-  booking: null,
-  // default to Tartu
-  pickup: { lat: 58.3780, lng: 26.7290 },
-  destination: null,
-  bookersLocation: null
-};
-
-const mutations = {
-  'SET_BOOKING' (state, data) {
-    state.booking = data
-  },
-  'SET_PICKUP' (state, data) {
-    state.pickup = data
-  },
-  'SET_DESTINATION' (state, token) {
-    state.destination = token
-  },
-  'SET_BOOKER_ADDRESS' (state, data) {
-    state.bookersLocation = data
-  },
-  'SET_DRIVER' (state, data) {
-    state.driver = data
-  },
-  'SET_DRIVER_MATRIX' (state, data) {
-    state.driverMatrix = data
-  }
-};
-
-const actions = {
-  setBookTripData: ({ commit }, booking) => {
-    commit('SET_BOOKING', booking)
-  },
-  clearBooking: ({ commit }) => {
-    commit('SET_BOOKING', null);
-    commit('SET_PICKUP', { lat: 58.3780, lng: 26.7290 });
-    commit('SET_DESTINATION', null);
-    commit('SET_BOOKER_ADDRESS', null);
-    commit('SET_DRIVER', null);
-    commit('SET_DRIVER_MATRIX', null);
-  },
-  setBookerAddress: ({ commit }, bookerLocation) => {
-    commit('SET_BOOKER_ADDRESS', bookerLocation)
-  },
-  pickup: ({ commit }, pickup) => {
-    commit('SET_PICKUP', pickup)
-  },
-  destination: ({ commit }, destination) => {
-    commit('SET_DESTINATION', destination)
-  },
-  distanceMatrixCallBack: (response) => {
-    if (response && response.destinationAddresses && response.destinationAddresses.length > 0 && response.rows && response.rows[0] && response.rows[0].elements[0] && response.rows[0].elements[0].duration) {
-      mutations.SET_DRIVER_MATRIX(state, {
-        destinationAddresses: response.destinationAddresses[0],
-        originAddresses: response.originAddresses[0],
-        distance: response.rows[0].elements[0].duration.text,
-        ride_cost: state.driver && state.driver.ride_cost ? `€${Number(state.driver.ride_cost).toFixed(2)}` : ''
-      });
-    } else if (state.driver && state.driver.driver_lat_long && state.driver.driver_lat_long.coordinates) {
-      const km = haversineKm(
-        state.driver.driver_lat_long.coordinates[1],
-        state.driver.driver_lat_long.coordinates[0],
-        state.pickup.lat,
-        state.pickup.lng
-      );
-      const mins = Math.max(1, Math.round((km / 35) * 60));
-      mutations.SET_DRIVER_MATRIX(state, {
-        destinationAddresses: (state.bookersLocation || 'Pickup location'),
-        originAddresses: `${state.driver.driver_lat_long.coordinates[1].toFixed(4)}, ${state.driver.driver_lat_long.coordinates[0].toFixed(4)}`,
-        distance: `${mins} mins`,
-        ride_cost: state.driver.ride_cost != null ? `€${Number(state.driver.ride_cost).toFixed(2)}` : ''
-      });
-    } else {
-      mutations.SET_DRIVER_MATRIX(state, {
-        destinationAddresses: '..computing location..',
-        originAddresses: '..computing location..',
-        distance: '..computing time..',
-        ride_cost: ''
-      });
-    }
-  },
-  bookTrip: ({ commit, dispatch }, bookingData) => {
-    Vue.http.post('book_a_car', bookingData)
-      .then(data => {
-        commit('SET_DRIVER', data.body)
-        if (data.body.message) {
-          commit('SET_DRIVER_MATRIX', { message: data.body.message });
-          return
-        }
-        if (data.body.average_rating != null) {
-          commit('SET_RATING', data.body.average_rating);
-        }
-
-        if (typeof google !== 'undefined' && google.maps && google.maps.DistanceMatrixService) {
-          try {
-            var service = new google.maps.DistanceMatrixService();
-            service.getDistanceMatrix({
-              origins: [new google.maps.LatLng(data.body.driver_lat_long.coordinates[1], data.body.driver_lat_long.coordinates[0])],
-              destinations: [new google.maps.LatLng(state.pickup.lat, state.pickup.lng)],
-              travelMode: 'DRIVING'
-            }, actions.distanceMatrixCallBack);
-            return;
-          } catch (e) {
-            // fallback below
-          }
-        }
-        actions.distanceMatrixCallBack(null);
-      }, error => {
-        commit('SET_ERROR', (error.body && error.body.message) || 'Booking failed');
-      });
-  }
-};
-
-const getters = {
-  booking: state => {
-    let booking = state.booking
-    if (booking && booking.rows && booking.rows.length > 0 && booking.rows[0].elements && booking.rows[0].elements.length > 0 && booking.rows[0].elements[0].distance) {
-      return {
-        distance: booking.rows[0].elements[0].distance.text,
-        duration: booking.rows[0].elements[0].duration.text,
-        destinationAddresses: booking.destinationAddresses[0],
-        originAddresses: booking.originAddresses[0]
-      }
-    } else {
-      if (state.bookersLocation) {
-        return {
-          distance: 'computing...',
-          duration: 'computing...',
-          destinationAddresses: 'computing...',
-          originAddresses: state.bookersLocation
-        }
-      }
-      return null
-    }
-  },
-  pickup: state => state.pickup,
-  destination: state => state.destination,
-  driver: state => state.driver,
-  driverMatrix: state => state.driverMatrix
-};
+import { apiRequest } from '../services/api';
 
 export default {
-  state,
-  mutations,
-  actions,
-  getters
+  namespaced: true,
+  state: {
+    activeBooking: null,
+    driverList: [],
+    driverLiveCoords: null,
+    draftTrip: {
+      pickupAddress: 'Raekoja plats 1, 51003 Tartu, Estonia',
+      pickupLat: 58.3801,
+      pickupLng: 26.7221,
+      destinationAddress: 'Narva mnt 18, 51009 Tartu, Estonia',
+      destinationLat: 58.3854,
+      destinationLng: 26.7253,
+      vehicleCategory: 'Economy',
+    },
+    estimate: null,
+  },
+  getters: {
+    activeBooking: (state) => state.activeBooking,
+    driverList: (state) => state.driverList,
+    driverLiveCoords: (state) => state.driverLiveCoords,
+    draftTrip: (state) => state.draftTrip,
+    estimate: (state) => state.estimate,
+  },
+  mutations: {
+    SET_ACTIVE_BOOKING(state, booking) {
+      state.activeBooking = booking;
+    },
+    SET_DRIVER_LIST(state, list) {
+      state.driverList = Array.isArray(list) ? list : [];
+    },
+    SET_DRIVER_LIVE_COORDS(state, coords) {
+      state.driverLiveCoords = coords;
+      if (state.activeBooking && state.activeBooking.driver && coords && state.activeBooking.driver.id === coords.driverId) {
+        state.activeBooking = {
+          ...state.activeBooking,
+          driver: {
+            ...state.activeBooking.driver,
+            latitude: coords.latitude,
+            longitude: coords.longitude,
+          },
+        };
+      }
+    },
+    SET_DRAFT_TRIP(state, partial) {
+      state.draftTrip = { ...state.draftTrip, ...partial };
+    },
+    SET_ESTIMATE(state, estimate) {
+      state.estimate = estimate;
+    },
+  },
+  actions: {
+    async fetchDrivers({ commit }) {
+      const res = await apiRequest('/get_drivers');
+      commit('SET_DRIVER_LIST', res.data || []);
+      return res.data || [];
+    },
+    async fetchActiveBooking({ commit }) {
+      const res = await apiRequest('/bookings/active');
+      commit('SET_ACTIVE_BOOKING', res.booking || null);
+      return res.booking || null;
+    },
+    async fetchBookingById({ commit }, id) {
+      const res = await apiRequest(`/bookings/${id}`);
+      commit('SET_ACTIVE_BOOKING', res.booking || null);
+      return res.booking;
+    },
+    async estimateRide({ commit }, payload) {
+      const res = await apiRequest('/bookings/estimate', {
+        method: 'POST',
+        body: payload,
+      });
+      commit('SET_ESTIMATE', res);
+      return res;
+    },
+    async bookRide({ commit, dispatch }, payload) {
+      const res = await apiRequest('/book_a_car', {
+        method: 'POST',
+        body: { booking: payload },
+      });
+      if (res.booking) {
+        commit('SET_ACTIVE_BOOKING', res.booking);
+        dispatch('refreshProfile', null, { root: true });
+      }
+      return res;
+    },
+    async cancelRide({ commit, dispatch }, { id, reason }) {
+      const res = await apiRequest(`/bookings/${id}/status`, {
+        method: 'PATCH',
+        body: { status: 'CANCELLED', reason },
+      });
+      commit('SET_ACTIVE_BOOKING', res.booking);
+      dispatch('refreshProfile', null, { root: true });
+      return res.booking;
+    },
+    async rateDriver(_ctx, payload) {
+      return apiRequest('/rate_driver', {
+        method: 'PATCH',
+        body: { rate: payload },
+      });
+    },
+    handleRealtimeUpdate({ state, commit, dispatch }, booking) {
+      if (!booking) return;
+      if (state.activeBooking && state.activeBooking.id === booking.id) {
+        commit('SET_ACTIVE_BOOKING', booking);
+      }
+      if (booking.status === 'COMPLETED') {
+        dispatch('refreshProfile', null, { root: true });
+      }
+    },
+  },
 };
