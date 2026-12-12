@@ -1,5 +1,17 @@
 import Vue from 'vue';
-import router from '../router';
+
+function haversineKm(lat1, lng1, lat2, lng2) {
+  const R = 6371;
+  const dLat = ((lat2 - lat1) * Math.PI) / 180;
+  const dLng = ((lng2 - lng1) * Math.PI) / 180;
+  const a =
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos((lat1 * Math.PI) / 180) *
+      Math.cos((lat2 * Math.PI) / 180) *
+      Math.sin(dLng / 2) *
+      Math.sin(dLng / 2);
+  return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
 
 const state = {
   driver: null,
@@ -35,29 +47,15 @@ const mutations = {
 const actions = {
   setBookTripData: ({ commit }, booking) => {
     commit('SET_BOOKING', booking)
-    // Vue.http.post('sign_in', user)
-    //   .then(data => {
-    //     if (data) {
-    //       commit('SET_TOKEN', data.body.jwt);
-    //       commit('SET_USER', user.email);
-    //       localStorage.setItem('users', user.email);
-    //       localStorage.setItem('token', data.body.jwt);
-    //       // todo: pick role from login
-    //       // localStorage.setItem('token', data.body.role);
-    //       router.push('/');
-    //     }
-    //   }, error => {
-    //     commit('SET_ERROR', error);
-    //   });
   },
-  clearBooking: (({ commit }) => {
+  clearBooking: ({ commit }) => {
     commit('SET_BOOKING', null);
     commit('SET_PICKUP', { lat: 58.3780, lng: 26.7290 });
     commit('SET_DESTINATION', null);
     commit('SET_BOOKER_ADDRESS', null);
     commit('SET_DRIVER', null);
     commit('SET_DRIVER_MATRIX', null);
-  }),
+  },
   setBookerAddress: ({ commit }, bookerLocation) => {
     commit('SET_BOOKER_ADDRESS', bookerLocation)
   },
@@ -65,37 +63,67 @@ const actions = {
     commit('SET_PICKUP', pickup)
   },
   destination: ({ commit }, destination) => {
-    console.log(destination)
     commit('SET_DESTINATION', destination)
   },
-  distanceMatrixCallBack: ( response) => {// { commit },
-    console.log(response)
-    if (response && response.destinationAddresses && response.destinationAddresses.length > 0) {
-      mutations.SET_DRIVER_MATRIX(state, {'destinationAddresses' : response.destinationAddresses[0], 'originAddresses': response.originAddresses[0], 'distance': response.rows[0].elements[0].duration.text });
+  distanceMatrixCallBack: (response) => {
+    if (response && response.destinationAddresses && response.destinationAddresses.length > 0 && response.rows && response.rows[0] && response.rows[0].elements[0] && response.rows[0].elements[0].duration) {
+      mutations.SET_DRIVER_MATRIX(state, {
+        destinationAddresses: response.destinationAddresses[0],
+        originAddresses: response.originAddresses[0],
+        distance: response.rows[0].elements[0].duration.text,
+        ride_cost: state.driver && state.driver.ride_cost ? `€${Number(state.driver.ride_cost).toFixed(2)}` : ''
+      });
+    } else if (state.driver && state.driver.driver_lat_long && state.driver.driver_lat_long.coordinates) {
+      const km = haversineKm(
+        state.driver.driver_lat_long.coordinates[1],
+        state.driver.driver_lat_long.coordinates[0],
+        state.pickup.lat,
+        state.pickup.lng
+      );
+      const mins = Math.max(1, Math.round((km / 35) * 60));
+      mutations.SET_DRIVER_MATRIX(state, {
+        destinationAddresses: (state.bookersLocation || 'Pickup location'),
+        originAddresses: `${state.driver.driver_lat_long.coordinates[1].toFixed(4)}, ${state.driver.driver_lat_long.coordinates[0].toFixed(4)}`,
+        distance: `${mins} mins`,
+        ride_cost: state.driver.ride_cost != null ? `€${Number(state.driver.ride_cost).toFixed(2)}` : ''
+      });
     } else {
-      mutations.SET_DRIVER_MATRIX(state, {'destinationAddresses' : '..computing location..', 'originAddresses': '..computing location..', 'distance': '..computing time..' });
+      mutations.SET_DRIVER_MATRIX(state, {
+        destinationAddresses: '..computing location..',
+        originAddresses: '..computing location..',
+        distance: '..computing time..',
+        ride_cost: ''
+      });
     }
   },
   bookTrip: ({ commit, dispatch }, bookingData) => {
     Vue.http.post('book_a_car', bookingData)
       .then(data => {
         commit('SET_DRIVER', data.body)
-        dispatch('pushRating', data.body.average_rating)
-        // Vue.http.post('', data.driver_lat_long)
         if (data.body.message) {
-          mutations.SET_DRIVER_MATRIX(state, {'message' : data.body.message});
+          commit('SET_DRIVER_MATRIX', { message: data.body.message });
           return
         }
+        if (data.body.average_rating != null) {
+          commit('SET_RATING', data.body.average_rating);
+        }
 
-        var service = new google.maps.DistanceMatrixService();
-        service.getDistanceMatrix({
-          origins: [new google.maps.LatLng(data.body.driver_lat_long.coordinates[1], data.body.driver_lat_long.coordinates[0])],
-          destinations: [new google.maps.LatLng(state.pickup.lat, state.pickup.lng),],
-          travelMode: 'DRIVING'}, actions.distanceMatrixCallBack);
-
+        if (typeof google !== 'undefined' && google.maps && google.maps.DistanceMatrixService) {
+          try {
+            var service = new google.maps.DistanceMatrixService();
+            service.getDistanceMatrix({
+              origins: [new google.maps.LatLng(data.body.driver_lat_long.coordinates[1], data.body.driver_lat_long.coordinates[0])],
+              destinations: [new google.maps.LatLng(state.pickup.lat, state.pickup.lng)],
+              travelMode: 'DRIVING'
+            }, actions.distanceMatrixCallBack);
+            return;
+          } catch (e) {
+            // fallback below
+          }
+        }
+        actions.distanceMatrixCallBack(null);
       }, error => {
-        commit('ERROR', error)
-        // console.log(error)
+        commit('SET_ERROR', (error.body && error.body.message) || 'Booking failed');
       });
   }
 };
@@ -103,15 +131,17 @@ const actions = {
 const getters = {
   booking: state => {
     let booking = state.booking
-    if (!!booking && booking.rows && (booking.rows.length > 0) && (booking.rows[0].elements) && (booking.rows[0].elements.length > 0)) {
-      return { distance: booking.rows[0].elements[0].distance.text,
+    if (booking && booking.rows && booking.rows.length > 0 && booking.rows[0].elements && booking.rows[0].elements.length > 0 && booking.rows[0].elements[0].distance) {
+      return {
+        distance: booking.rows[0].elements[0].distance.text,
         duration: booking.rows[0].elements[0].duration.text,
         destinationAddresses: booking.destinationAddresses[0],
         originAddresses: booking.originAddresses[0]
       }
     } else {
       if (state.bookersLocation) {
-        return { distance: 'computing...',
+        return {
+          distance: 'computing...',
           duration: 'computing...',
           destinationAddresses: 'computing...',
           originAddresses: state.bookersLocation
@@ -120,18 +150,10 @@ const getters = {
       return null
     }
   },
-  pickup: state => {
-    return state.pickup
-  },
-  destination: state => {
-    return state.destination
-  },
-  driver: state => {
-    return state.driver
-  },
-  driverMatrix: state => {
-    return state.driverMatrix
-  }
+  pickup: state => state.pickup,
+  destination: state => state.destination,
+  driver: state => state.driver,
+  driverMatrix: state => state.driverMatrix
 };
 
 export default {

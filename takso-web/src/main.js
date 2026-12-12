@@ -4,39 +4,46 @@ import "@firebase/messaging"
 import VueResource from 'vue-resource'
 import * as VueGoogleMaps from "vue2-google-maps"
 import './plugins/vuetify'
-import './plugins/vuetify'
 import App from './App.vue'
 import router from './router'
 import store from './store'
 
 Vue.config.productionTip = false
 Vue.use(VueResource)
-Vue.http.options.root = 'http://localhost:4000/api/v1/'
+Vue.http.options.root = '/api/v1/'
 
-var config = {
-  apiKey: "AIzaSyBwEzcW5Ajb4ho03IYZP1_BLXsUZZmJVJU",
-  authDomain: "asd-project-2c8f3.firebaseapp.com",
-  databaseURL: "https://asd-project-2c8f3.firebaseio.com",
-  projectId: "asd-project-2c8f3",
-  storageBucket: "asd-project-2c8f3.appspot.com",
-  messagingSenderId: "611850916598"
+const firebaseConfig = {
+  apiKey: process.env.VUE_APP_FIREBASE_API_KEY || '',
+  authDomain: process.env.VUE_APP_FIREBASE_AUTH_DOMAIN || '',
+  databaseURL: process.env.VUE_APP_FIREBASE_DATABASE_URL || '',
+  projectId: process.env.VUE_APP_FIREBASE_PROJECT_ID || '',
+  storageBucket: process.env.VUE_APP_FIREBASE_STORAGE_BUCKET || '',
+  messagingSenderId: process.env.VUE_APP_FIREBASE_MESSAGING_SENDER_ID || ''
 };
 
-firebase.initializeApp(config);
+let messagingStub = {
+  requestPermission: () => Promise.resolve(),
+  getToken: () => Promise.resolve(null),
+  onMessage: () => {}
+};
 
-Vue.prototype.$messaging = firebase.messaging()
+if (firebaseConfig.apiKey && firebaseConfig.projectId) {
+  try {
+    firebase.initializeApp(firebaseConfig);
+    if (typeof firebase.messaging === 'function') {
+      messagingStub = firebase.messaging();
+    }
+  } catch (err) {
+    console.warn('Firebase messaging unavailable:', err);
+  }
+}
 
-// navigator.serviceWorker.register('/firebase-messaging-sw.js')
-//   .then((registration) => {
-//     Vue.prototype.$messaging.useServiceWorker(registration)
-//   }).catch(err => {
-//     console.log(err)
-//   })
+Vue.prototype.$messaging = messagingStub;
 
 Vue.use(VueGoogleMaps, {
   load: {
-    key: "AIzaSyDE_IT2q3gaXcOYCgkXjJhovCxN0hr2xaQ",
-    libraries: "places" // necessary for places input
+    key: process.env.VUE_APP_GOOGLE_MAPS_API_KEY || '',
+    libraries: "places"
   }
 });
 

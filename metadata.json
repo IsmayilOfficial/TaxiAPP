@@ -1,0 +1,5 @@
+{
+  "name": "Tartu Takso - STRS Taxi Network",
+  "description": "Smart Taxi Reservation System (STRS) web application for booking taxis, managing driver availability, and tracking rides.",
+  "requestFramePermissions": ["geolocation"]
+}

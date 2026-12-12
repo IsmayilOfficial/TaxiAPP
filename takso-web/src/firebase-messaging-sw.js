@@ -11,21 +11,7 @@ importScripts('https://www.gstatic.com/firebasejs/3.9.0/firebase-messaging.js');
 // let messaging = firebase.messaging();
 
 
-// importScripts('https://www.gstatic.com/firebasejs/3.9.0/firebase-app.js');
-// importScripts('https://www.gstatic.com/firebasejs/3.9.0/firebase-messaging.js');
-
-// var config = {
-//     apiKey: "AIzaSyBwEzcW5Ajb4ho03IYZP1_BLXsUZZmJVJU",
-//     authDomain: "asd-project-2c8f3.firebaseapp.com",
-//     databaseURL: "https://asd-project-2c8f3.firebaseio.com",
-//     projectId: "asd-project-2c8f3",
-//     storageBucket: "asd-project-2c8f3.appspot.com",
-//     messagingSenderId: "611850916598"
-//   };
-//   firebase.initializeApp(config);
-
-
-// const messaging = firebase.messaging();
+// Configure Firebase Messaging in service worker via environment config when deploying.
 
 
 // Import and configure the Firebase SDK

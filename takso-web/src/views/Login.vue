@@ -12,6 +12,7 @@
                 <v-btn depressed large to="/registerdriver" color="primary">Register Driver</v-btn>
               </v-toolbar>
               <v-card-text>
+                <v-alert v-if="error" :value="true" type="error" class="mb-3">{{ error }}</v-alert>
                 <v-form>
                   <v-text-field prepend-icon="person" name="email" v-model="email"  label="Email" type="email"></v-text-field>
                   <v-text-field id="password" prepend-icon="lock" v-model="password"  name="password" label="Password" type="password"></v-text-field>
@@ -36,6 +37,11 @@
             email: '',
             password: ''
         }
+    },
+    computed: {
+      error() {
+        return this.$store.getters.error;
+      }
     },
     methods: {
        login(){

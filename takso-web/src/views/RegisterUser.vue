@@ -11,6 +11,7 @@
                 <v-btn depressed large to="/login" color="primary">Login</v-btn>
               </v-toolbar>
               <v-card-text>
+                <v-alert v-if="error" :value="true" type="error" class="mb-3">{{ error }}</v-alert>
                 <v-form>
                   <v-text-field prepend-icon="email" v-model="user.email" name="email" label="Email" type="email"></v-text-field>
                   <v-text-field prepend-icon="person" v-model="user.full_name" name="fullname" label="Full Name" type="text"></v-text-field>
@@ -44,6 +45,11 @@
             device_id: "1234456",
 		        wallet: 20.0
         }
+      }
+    },
+    computed: {
+      error() {
+        return this.$store.getters.error;
       }
     },
     methods: {
