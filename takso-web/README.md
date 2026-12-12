@@ -1,39 +1,14 @@
 # takso-web
 
-## Project setup
-```
-npm install
-```
+Vue 2 + Vuetify frontend for **Tartu Takso — STRS Taxi Network**.
 
-### Compiles and hot-reloads for development
-```
-npm run serve
-```
+## Scripts
 
-### Compiles and minifies for production
-```
-npm run build
-```
+Run workspace commands from the repository root (`npm install`, `npm run dev`, `npm run build`, `npm run lint`), or directly inside `takso-web/`:
 
-### Run your tests
-```
-npm run test
-```
-
-### Lints and fixes files
-```
-npm run lint
-```
-
-### Run your end-to-end tests
-```
-npm run test:e2e
-```
-
-### Run your unit tests
-```
+```bash
+npm run serve   # Start local dev server on port 3000
+npm run build   # Build production bundle to dist/
+npm run lint    # Lint source files
 npm run test:unit
 ```
-
-### Customize configuration
-See [Configuration Reference](https://cli.vuejs.org/config/).
