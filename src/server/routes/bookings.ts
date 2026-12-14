@@ -303,7 +303,25 @@ router.post('/book_a_car', requireAuth, async (req: AuthRequest, res) => {
         })
         .sort((a, b) => a.tierMatch - b.tierMatch || a.dist - b.dist);
 
-      const chosen = ranked[0] || null;
+      const candidate = ranked[0] || null;
+      // Reserve a driver in the same transaction as booking creation. Without
+      // this claim, concurrent requests can assign multiple rides to one driver.
+      const claimedProfiles = candidate
+        ? await tx
+            .update(driverProfiles)
+            .set({ availabilityStatus: 'Busy', updatedAt: new Date() })
+            .where(
+              and(
+                eq(driverProfiles.id, candidate.profile.id),
+                eq(driverProfiles.availabilityStatus, 'Available'),
+                eq(driverProfiles.verificationStatus, 'verified')
+              )
+            )
+            .returning()
+        : [];
+      const chosen = candidate && claimedProfiles[0]
+        ? { ...candidate, profile: claimedProfiles[0] }
+        : null;
       if (!chosen && !scheduledFor) {
         return { noDriver: true };
       }
