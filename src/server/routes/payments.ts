@@ -88,8 +88,13 @@ router.post('/payments/webhook', express.raw({ type: 'application/json' }), (req
 
   const timestamp = parts['t'];
   const signature = parts['v1'];
-  if (!timestamp || !signature) {
+  if (!timestamp || !signature || !/^\\d+$/.test(timestamp)) {
     res.status(400).json({ error: 'Malformed webhook signature header' });
+    return;
+  }
+  const webhookAgeSeconds = Math.abs(Date.now() / 1000 - Number(timestamp));
+  if (!Number.isFinite(webhookAgeSeconds) || webhookAgeSeconds > 300) {
+    res.status(400).json({ error: 'Webhook signature timestamp is outside the allowed tolerance' });
     return;
   }
 
