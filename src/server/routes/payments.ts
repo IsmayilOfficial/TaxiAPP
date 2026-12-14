@@ -8,70 +8,11 @@ import { emitNotification } from '../services/realtime.ts';
 
 const router = express.Router();
 
-router.patch('/add_to_customer_wallet', requireAuth, async (req: AuthRequest, res) => {
-  try {
-    if (req.currentUser!.role !== 'customer') {
-      res.status(403).json({
-        status: 'forbidden',
-        message: 'You must register as a customer to top up your rider wallet',
-      });
-      return;
-    }
-
-    const moneyParams = (req.body && req.body.wallet) || req.body || {};
-    const amount = Number(moneyParams.amount || 0);
-    if (Number.isNaN(amount) || amount <= 0 || amount > 500) {
-      res.status(422).json({ error: 'Top-up amount must be between €1.00 and €500.00' });
-      return;
-    }
-
-    const updated = await db.transaction(async (tx) => {
-      const [u] = await tx
-        .select()
-        .from(users)
-        .where(eq(users.id, req.currentUser!.id))
-        .limit(1);
-      if (!u) throw new Error('User not found');
-
-      const newBalance = Number((u.walletBalance + amount).toFixed(2));
-      const [saved] = await tx
-        .update(users)
-        .set({ walletBalance: newBalance, updatedAt: new Date() })
-        .where(eq(users.id, u.id))
-        .returning();
-
-      await tx.insert(transactions).values({
-        userId: u.id,
-        type: 'wallet_topup',
-        amount,
-        platformCommission: 0,
-        driverPayout: 0,
-        description: `Wallet credit top-up (€${amount.toFixed(2)})`,
-      });
-
-      const [notif] = await tx
-        .insert(notifications)
-        .values({
-          userId: u.id,
-          title: 'Wallet Credited',
-          message: `€${amount.toFixed(2)} added to your wallet. New balance: €${newBalance.toFixed(2)}.`,
-          type: 'payment',
-        })
-        .returning();
-
-      return { walletBalance: newBalance, saved, notif };
-    });
-
-    emitNotification(req.currentUser!.id, updated.notif);
-
-    res.json({
-      message: `You have: ${updated.walletBalance}`,
-      walletBalance: updated.walletBalance,
-    });
-  } catch (err) {
-    console.error('Wallet top-up error:', err);
-    res.status(500).json({ error: 'Unable to process wallet top-up' });
-  }
+router.patch('/add_to_customer_wallet', requireAuth, (_req: AuthRequest, res) => {
+  res.status(501).json({
+    error: 'Wallet top-ups are temporarily disabled until a verified payment-provider flow is configured.',
+    code: 'PAYMENT_PROVIDER_NOT_CONFIGURED',
+  });
 });
 
 router.get('/payments/summary', requireAuth, async (req: AuthRequest, res) => {
@@ -109,10 +50,8 @@ router.get('/payments/summary', requireAuth, async (req: AuthRequest, res) => {
         {
           id: 'card',
           label: 'Credit / Debit Card',
-          status: process.env['STRIPE_SECRET_KEY'] ? 'active' : 'unconfigured',
-          description: process.env['STRIPE_SECRET_KEY']
-            ? 'Live card processing enabled.'
-            : 'External Stripe gateway is not configured in this environment; card rides record pending ledger authorization.',
+          status: 'unconfigured',
+          description: 'Card payments are disabled until payment intents and verified webhook reconciliation are implemented.',
         },
       ],
       payments: userPayments,
@@ -147,8 +86,13 @@ router.post('/payments/webhook', express.raw({ type: 'application/json' }), (req
 
   const timestamp = parts['t'];
   const signature = parts['v1'];
-  if (!timestamp || !signature) {
+  if (!timestamp || !signature || !/^\d+$/.test(timestamp)) {
     res.status(400).json({ error: 'Malformed webhook signature header' });
+    return;
+  }
+  const webhookAgeSeconds = Math.abs(Date.now() / 1000 - Number(timestamp));
+  if (!Number.isFinite(webhookAgeSeconds) || webhookAgeSeconds > 300) {
+    res.status(400).json({ error: 'Webhook signature timestamp is outside the allowed tolerance' });
     return;
   }
 
@@ -165,7 +109,13 @@ router.post('/payments/webhook', express.raw({ type: 'application/json' }), (req
     return;
   }
 
-  res.json({ received: true });
+  // Signature verification alone is not settlement. Do not acknowledge an event
+  // as processed until its type, amount, currency, ownership and idempotency
+  // have been reconciled against a persisted payment record.
+  res.status(501).json({
+    error: 'Webhook signature verified, but payment-event reconciliation is not configured.',
+    code: 'PAYMENT_RECONCILIATION_NOT_CONFIGURED',
+  });
 });
 
 export default router;

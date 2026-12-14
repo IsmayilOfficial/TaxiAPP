@@ -1,6 +1,6 @@
 import crypto from 'crypto';
 import express from 'express';
-import { and, desc, eq, ilike, inArray, or } from 'drizzle-orm';
+import { and, desc, eq, gte, ilike, inArray, or, sql } from 'drizzle-orm';
 import { db } from '../../db/index.ts';
 import {
   bookings,
@@ -18,7 +18,6 @@ import {
   calculateServerFare,
   estimateAllCategories,
   haversineMeters,
-  parseDistanceMeters,
   VEHICLE_CATEGORIES,
 } from '../utils/geo.ts';
 import { emitBookingUpdate, emitDriverRequest, emitNotification } from '../services/realtime.ts';
@@ -100,17 +99,31 @@ async function hydrateBookings(rows: Array<typeof bookings.$inferSelect>) {
 
 router.post('/bookings/estimate', async (req, res) => {
   try {
-    const { pickupLat, pickupLng, destinationLat, destinationLng, distanceMeters, durationSeconds, promoCode } =
-      req.body || {};
+    const { pickupLat, pickupLng, destinationLat, destinationLng, promoCode } = req.body || {};
+    const pLat = Number(pickupLat);
+    const pLng = Number(pickupLng);
+    const dLat = Number(destinationLat);
+    const dLng = Number(destinationLng);
 
-    const pLat = Number(pickupLat) || 58.378;
-    const pLng = Number(pickupLng) || 26.729;
-    const dLat = Number(destinationLat) || 58.3852;
-    const dLng = Number(destinationLng) || 26.735;
+    const validCoordinate = (value: number, min: number, max: number) =>
+      Number.isFinite(value) && value >= min && value <= max;
+    if (
+      !validCoordinate(pLat, -90, 90) ||
+      !validCoordinate(dLat, -90, 90) ||
+      !validCoordinate(pLng, -180, 180) ||
+      !validCoordinate(dLng, -180, 180) ||
+      (pLat === dLat && pLng === dLng)
+    ) {
+      res.status(422).json({ error: 'Valid, distinct pickup and destination coordinates are required.' });
+      return;
+    }
 
+    // Never trust client-submitted distance or duration for fare calculation.
+    // Until a server-side routing provider is configured, use a conservative
+    // server-derived estimate from the coordinates.
     const straightMeters = haversineMeters(pLat, pLng, dLat, dLng);
-    const meters = Number(distanceMeters) > 0 ? Number(distanceMeters) : Math.max(800, Math.round(straightMeters * 1.28));
-    const seconds = Number(durationSeconds) > 0 ? Number(durationSeconds) : Math.max(180, Math.round((meters / 1000 / 32) * 3600));
+    const meters = Math.max(800, Math.round(straightMeters * 1.28));
+    const seconds = Math.max(180, Math.round((meters / 1000 / 32) * 3600));
 
     let promo: typeof promotions.$inferSelect | null = null;
     if (promoCode) {
@@ -166,10 +179,22 @@ router.post('/book_a_car', requireAuth, async (req: AuthRequest, res) => {
     }
 
     const bookingParams = (req.body && req.body.booking) || req.body || {};
-    const pickupLat = Number(bookingParams.req_lat ?? bookingParams.pickupLat) || 58.378;
-    const pickupLng = Number(bookingParams.req_long ?? bookingParams.pickupLng) || 26.729;
-    const destinationLat = Number(bookingParams.dest_lat ?? bookingParams.destinationLat) || 58.3852;
-    const destinationLng = Number(bookingParams.dest_long ?? bookingParams.destinationLng) || 26.735;
+    const pickupLat = Number(bookingParams.req_lat ?? bookingParams.pickupLat);
+    const pickupLng = Number(bookingParams.req_long ?? bookingParams.pickupLng);
+    const destinationLat = Number(bookingParams.dest_lat ?? bookingParams.destinationLat);
+    const destinationLng = Number(bookingParams.dest_long ?? bookingParams.destinationLng);
+    const validCoordinate = (value: number, min: number, max: number) =>
+      Number.isFinite(value) && value >= min && value <= max;
+    if (
+      !validCoordinate(pickupLat, -90, 90) ||
+      !validCoordinate(destinationLat, -90, 90) ||
+      !validCoordinate(pickupLng, -180, 180) ||
+      !validCoordinate(destinationLng, -180, 180) ||
+      (pickupLat === destinationLat && pickupLng === destinationLng)
+    ) {
+      res.status(422).json({ error: 'Valid, distinct pickup and destination coordinates are required.' });
+      return;
+    }
 
     const pickupAddress = String(
       bookingParams.originAddresses || bookingParams.pickupAddress || 'Tartu Pickup'
@@ -186,23 +211,22 @@ router.post('/book_a_car', requireAuth, async (req: AuthRequest, res) => {
       ? String(bookingParams.paymentMethod)
       : 'wallet';
 
-    const straightMeters = haversineMeters(pickupLat, pickupLng, destinationLat, destinationLng);
-    const distanceMeters =
-      Number(bookingParams.distanceMeters) > 0
-        ? Number(bookingParams.distanceMeters)
-        : bookingParams.distance
-          ? parseDistanceMeters(bookingParams.distance)
-          : Math.max(800, Math.round(straightMeters * 1.28));
-    const durationSeconds =
-      Number(bookingParams.durationSeconds) > 0
-        ? Number(bookingParams.durationSeconds)
-        : Math.max(180, Math.round((distanceMeters / 1000 / 32) * 3600));
+    if (paymentMethod === 'card') {
+      res.status(503).json({
+        error: 'Card payments are temporarily unavailable until secure payment processing is configured.',
+        code: 'CARD_PAYMENTS_NOT_CONFIGURED',
+      });
+      return;
+    }
 
+    // Client-provided distance and duration are display hints only and must
+    // never influence the amount charged.
+    const straightMeters = haversineMeters(pickupLat, pickupLng, destinationLat, destinationLng);
+    const distanceMeters = Math.max(800, Math.round(straightMeters * 1.28));
+    const durationSeconds = Math.max(180, Math.round((distanceMeters / 1000 / 32) * 3600));
     const distanceText =
-      bookingParams.distance ||
-      (distanceMeters >= 1000 ? `${(distanceMeters / 1000).toFixed(1)} km` : `${distanceMeters} m`);
-    const durationText =
-      bookingParams.duration || `${Math.max(1, Math.round(durationSeconds / 60))} mins`;
+      distanceMeters >= 1000 ? `${(distanceMeters / 1000).toFixed(1)} km` : `${distanceMeters} m`;
+    const durationText = `${Math.max(1, Math.round(durationSeconds / 60))} mins`;
 
     let discountPercent = 0;
     let maxDiscount = 0;
@@ -279,7 +303,25 @@ router.post('/book_a_car', requireAuth, async (req: AuthRequest, res) => {
         })
         .sort((a, b) => a.tierMatch - b.tierMatch || a.dist - b.dist);
 
-      const chosen = ranked[0] || null;
+      const candidate = ranked[0] || null;
+      // Reserve a driver in the same transaction as booking creation. Without
+      // this claim, concurrent requests can assign multiple rides to one driver.
+      const claimedProfiles = candidate
+        ? await tx
+            .update(driverProfiles)
+            .set({ availabilityStatus: 'Busy', updatedAt: new Date() })
+            .where(
+              and(
+                eq(driverProfiles.id, candidate.profile.id),
+                eq(driverProfiles.availabilityStatus, 'Available'),
+                eq(driverProfiles.verificationStatus, 'verified')
+              )
+            )
+            .returning()
+        : [];
+      const chosen = candidate && claimedProfiles[0]
+        ? { ...candidate, profile: claimedProfiles[0] }
+        : null;
       if (!chosen && !scheduledFor) {
         return { noDriver: true };
       }
@@ -611,15 +653,24 @@ router.patch('/reject_order', requireAuth, requireRole('driver'), async (req: Au
         .select()
         .from(bookings)
         .where(and(eq(bookings.id, bookingId), eq(bookings.driverId, req.currentUser!.id)))
-        .limit(1);
+        .limit(1)
+        .for('update');
 
       if (!existing) {
         return { notFound: true };
       }
+      if (!['REQUESTED', 'MATCHING'].includes(existing.status)) {
+        return { conflict: true };
+      }
 
+      // Release the declining driver before searching for a replacement.
       await tx
         .update(driverProfiles)
-        .set({ rejectionTime: new Date(), updatedAt: new Date() })
+        .set({
+          rejectionTime: new Date(),
+          availabilityStatus: 'Available',
+          updatedAt: new Date(),
+        })
         .where(eq(driverProfiles.userId, req.currentUser!.id));
 
       const candidates = await tx
@@ -633,7 +684,20 @@ router.patch('/reject_order', requireAuth, requireRole('driver'), async (req: Au
         );
 
       const alt = candidates.find((c) => c.userId !== req.currentUser!.id);
-      if (!alt) {
+      const claimedAlt = alt
+        ? (await tx
+            .update(driverProfiles)
+            .set({ availabilityStatus: 'Busy', updatedAt: new Date() })
+            .where(
+              and(
+                eq(driverProfiles.id, alt.id),
+                eq(driverProfiles.availabilityStatus, 'Available'),
+                eq(driverProfiles.verificationStatus, 'verified')
+              )
+            )
+            .returning())[0]
+        : null;
+      if (!alt || !claimedAlt) {
         const [rejected] = await tx
           .update(bookings)
           .set({ status: 'REJECTED', driverId: null, updatedAt: new Date() })
@@ -659,11 +723,15 @@ router.patch('/reject_order', requireAuth, requireRole('driver'), async (req: Au
         .where(eq(bookings.id, bookingId))
         .returning();
 
-      return { reassigned: true, booking: reassigned, altProfile: alt };
+      return { reassigned: true, booking: reassigned, altProfile: claimedAlt };
     });
 
     if ('notFound' in outcome && outcome.notFound) {
       res.status(404).json({ error: 'Booking not found' });
+      return;
+    }
+    if ('conflict' in outcome && outcome.conflict) {
+      res.status(409).json({ error: 'Only an unaccepted ride request can be declined' });
       return;
     }
 
@@ -687,105 +755,109 @@ async function completeRideTransaction(bookingId: number, actorUserId: number, a
     const [booking] = await tx.select().from(bookings).where(eq(bookings.id, bookingId)).limit(1);
     if (!booking) return { status: 404 as const, error: 'Booking not found' };
 
+    // A customer must never be able to complete a ride or trigger financial settlement.
+    if (actorRole !== 'driver' && actorRole !== 'admin') {
+      return { status: 403 as const, error: 'Only the assigned driver or an admin may complete a ride' };
+    }
     if (actorRole === 'driver' && booking.driverId !== actorUserId) {
       return { status: 403 as const, error: 'Forbidden' };
     }
-    if (!['ACCEPTED', 'DRIVER_ARRIVING', 'DRIVER_ARRIVED', 'IN_PROGRESS'].includes(booking.status)) {
-      return { status: 409 as const, error: `Cannot complete ride from status ${booking.status}` };
+    if (booking.status !== 'IN_PROGRESS') {
+      return { status: 409 as const, error: `Cannot complete ride from status ${booking.status}; ride must be IN_PROGRESS` };
     }
 
     const finalFare = Number(booking.estimatedFare.toFixed(2));
     const commission = Number((finalFare * 0.15).toFixed(2));
-    const driverPayout = Number((finalFare - commission).toFixed(2));
+    const calculatedPayout = Number((finalFare - commission).toFixed(2));
 
-    let paymentStatus = 'paid';
-    if (booking.paymentMethod === 'wallet') {
-      const [cust] = await tx.select().from(users).where(eq(users.id, booking.customerId)).limit(1);
-      if (cust && cust.walletBalance >= finalFare) {
-        await tx
-          .update(users)
-          .set({
-            walletBalance: Number((cust.walletBalance - finalFare).toFixed(2)),
-            updatedAt: new Date(),
-          })
-          .where(eq(users.id, cust.id));
-      } else {
-        paymentStatus = 'pending';
-      }
-    }
-
-    if (booking.driverId) {
-      const [drvUser] = await tx.select().from(users).where(eq(users.id, booking.driverId)).limit(1);
-      if (drvUser) {
-        await tx
-          .update(users)
-          .set({
-            walletBalance: Number((drvUser.walletBalance + driverPayout).toFixed(2)),
-            updatedAt: new Date(),
-          })
-          .where(eq(users.id, drvUser.id));
-      }
-
-      const [drvProf] = await tx
-        .select()
-        .from(driverProfiles)
-        .where(eq(driverProfiles.userId, booking.driverId))
-        .limit(1);
-      if (drvProf) {
-        await tx
-          .update(driverProfiles)
-          .set({
-            totalRides: drvProf.totalRides + 1,
-            availabilityStatus: 'Available',
-            updatedAt: new Date(),
-          })
-          .where(eq(driverProfiles.id, drvProf.id));
-      }
-    }
-
+    // Claim completion atomically. Concurrent/replayed requests cannot pay twice.
     const [updatedBooking] = await tx
       .update(bookings)
-      .set({
-        status: 'COMPLETED',
-        finalFare,
-        paymentStatus,
-        updatedAt: new Date(),
-      })
-      .where(eq(bookings.id, booking.id))
+      .set({ status: 'COMPLETED', finalFare, updatedAt: new Date() })
+      .where(and(eq(bookings.id, booking.id), eq(bookings.status, 'IN_PROGRESS')))
       .returning();
+    if (!updatedBooking) {
+      return { status: 409 as const, error: 'Ride has already been completed or its status changed' };
+    }
+
+    // A wallet charge is captured only if the balance can be debited atomically.
+    // Cash is not considered settled by the server: the driver collects it offline.
+    let paymentStatus = 'pending';
+    let settled = false;
+    if (booking.paymentMethod === 'wallet') {
+      const [debitedCustomer] = await tx
+        .update(users)
+        .set({
+          walletBalance: sql`${users.walletBalance} - ${finalFare}`,
+          updatedAt: new Date(),
+        })
+        .where(and(eq(users.id, booking.customerId), gte(users.walletBalance, finalFare)))
+        .returning({ id: users.id });
+      settled = Boolean(debitedCustomer);
+      if (settled) paymentStatus = 'paid';
+    }
+
+    const driverPayout = settled ? calculatedPayout : 0;
+    if (booking.driverId) {
+      if (settled) {
+        await tx
+          .update(users)
+          .set({
+            walletBalance: sql`${users.walletBalance} + ${driverPayout}`,
+            updatedAt: new Date(),
+          })
+          .where(eq(users.id, booking.driverId));
+      }
+
+      await tx
+        .update(driverProfiles)
+        .set({
+          totalRides: sql`${driverProfiles.totalRides} + 1`,
+          availabilityStatus: 'Available',
+          updatedAt: new Date(),
+        })
+        .where(eq(driverProfiles.userId, booking.driverId));
+    }
+
+    await tx
+      .update(bookings)
+      .set({ paymentStatus, updatedAt: new Date() })
+      .where(eq(bookings.id, booking.id));
 
     await tx
       .update(payments)
       .set({
         amount: finalFare,
-        status: paymentStatus === 'paid' ? 'captured' : 'pending',
+        status: settled ? 'captured' : 'pending',
       })
       .where(eq(payments.bookingId, booking.id));
 
-    await tx.insert(transactions).values([
-      {
-        userId: booking.customerId,
-        bookingId: booking.id,
-        type: 'ride_payment',
-        amount: finalFare,
-        platformCommission: commission,
-        driverPayout,
-        description: `Trip ${booking.bookingCode}: ${booking.pickupAddress} → ${booking.destinationAddress}`,
-      },
-      ...(booking.driverId
-        ? [
-            {
+    // Never create a paid ledger entry for cash that has not been verified,
+    // or for a wallet payment whose atomic debit failed.
+    if (settled) {
+      await tx.insert(transactions).values([
+        {
+          userId: booking.customerId,
+          bookingId: booking.id,
+          type: 'ride_payment',
+          amount: finalFare,
+          platformCommission: commission,
+          driverPayout: calculatedPayout,
+          description: `Trip ${booking.bookingCode}: ${booking.pickupAddress} → ${booking.destinationAddress}`,
+        },
+        ...(booking.driverId
+          ? [{
               userId: booking.driverId,
               bookingId: booking.id,
               type: 'driver_earning',
-              amount: driverPayout,
+              amount: calculatedPayout,
               platformCommission: commission,
-              driverPayout,
+              driverPayout: calculatedPayout,
               description: `85% driver payout for ${booking.bookingCode}`,
-            },
-          ]
-        : []),
-    ]);
+            }]
+          : []),
+      ]);
+    }
 
     const [custNotif] = await tx
       .insert(notifications)
@@ -793,16 +865,18 @@ async function completeRideTransaction(bookingId: number, actorUserId: number, a
         userId: booking.customerId,
         bookingId: booking.id,
         title: `Trip ${booking.bookingCode} Completed`,
-        message: `Total fare €${finalFare.toFixed(2)} settled via ${booking.paymentMethod}. Please rate your driver!`,
+        message: settled
+          ? `Total fare €${finalFare.toFixed(2)} was paid from your wallet. Please rate your driver!`
+          : `Trip completed. Payment of €${finalFare.toFixed(2)} is still pending confirmation. Please contact support if needed.`,
         type: 'payment',
       })
       .returning();
 
     return {
       status: 200 as const,
-      booking: updatedBooking,
+      booking: { ...updatedBooking, paymentStatus },
       driverPayout,
-      commission,
+      commission: settled ? commission : 0,
       custNotif,
     };
   });

@@ -1,4 +1,3 @@
-import crypto from 'crypto';
 import type { Request, Response, NextFunction } from 'express';
 import rateLimit from 'express-rate-limit';
 import jwt from 'jsonwebtoken';
@@ -7,10 +6,12 @@ import { db } from '../../db/index.ts';
 import { auditLogs, users } from '../../db/schema.ts';
 import { adminAuth } from '../../lib/firebase-admin.ts';
 
-const EPHEMERAL_JWT_SECRET = crypto.randomBytes(32).toString('hex');
-
 export function getJwtSecret(): string {
-  return process.env['JWT_SECRET'] || EPHEMERAL_JWT_SECRET;
+  const secret = process.env['JWT_SECRET'];
+  if (!secret || secret.length < 32) {
+    throw new Error('JWT_SECRET must be configured with at least 32 characters');
+  }
+  return secret;
 }
 
 export interface DbUser {
