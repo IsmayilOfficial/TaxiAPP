@@ -100,17 +100,31 @@ async function hydrateBookings(rows: Array<typeof bookings.$inferSelect>) {
 
 router.post('/bookings/estimate', async (req, res) => {
   try {
-    const { pickupLat, pickupLng, destinationLat, destinationLng, distanceMeters, durationSeconds, promoCode } =
-      req.body || {};
+    const { pickupLat, pickupLng, destinationLat, destinationLng, promoCode } = req.body || {};
+    const pLat = Number(pickupLat);
+    const pLng = Number(pickupLng);
+    const dLat = Number(destinationLat);
+    const dLng = Number(destinationLng);
 
-    const pLat = Number(pickupLat) || 58.378;
-    const pLng = Number(pickupLng) || 26.729;
-    const dLat = Number(destinationLat) || 58.3852;
-    const dLng = Number(destinationLng) || 26.735;
+    const validCoordinate = (value: number, min: number, max: number) =>
+      Number.isFinite(value) && value >= min && value <= max;
+    if (
+      !validCoordinate(pLat, -90, 90) ||
+      !validCoordinate(dLat, -90, 90) ||
+      !validCoordinate(pLng, -180, 180) ||
+      !validCoordinate(dLng, -180, 180) ||
+      (pLat === dLat && pLng === dLng)
+    ) {
+      res.status(422).json({ error: 'Valid, distinct pickup and destination coordinates are required.' });
+      return;
+    }
 
+    // Never trust client-submitted distance or duration for fare calculation.
+    // Until a server-side routing provider is configured, use a conservative
+    // server-derived estimate from the coordinates.
     const straightMeters = haversineMeters(pLat, pLng, dLat, dLng);
-    const meters = Number(distanceMeters) > 0 ? Number(distanceMeters) : Math.max(800, Math.round(straightMeters * 1.28));
-    const seconds = Number(durationSeconds) > 0 ? Number(durationSeconds) : Math.max(180, Math.round((meters / 1000 / 32) * 3600));
+    const meters = Math.max(800, Math.round(straightMeters * 1.28));
+    const seconds = Math.max(180, Math.round((meters / 1000 / 32) * 3600));
 
     let promo: typeof promotions.$inferSelect | null = null;
     if (promoCode) {
@@ -166,10 +180,22 @@ router.post('/book_a_car', requireAuth, async (req: AuthRequest, res) => {
     }
 
     const bookingParams = (req.body && req.body.booking) || req.body || {};
-    const pickupLat = Number(bookingParams.req_lat ?? bookingParams.pickupLat) || 58.378;
-    const pickupLng = Number(bookingParams.req_long ?? bookingParams.pickupLng) || 26.729;
-    const destinationLat = Number(bookingParams.dest_lat ?? bookingParams.destinationLat) || 58.3852;
-    const destinationLng = Number(bookingParams.dest_long ?? bookingParams.destinationLng) || 26.735;
+    const pickupLat = Number(bookingParams.req_lat ?? bookingParams.pickupLat);
+    const pickupLng = Number(bookingParams.req_long ?? bookingParams.pickupLng);
+    const destinationLat = Number(bookingParams.dest_lat ?? bookingParams.destinationLat);
+    const destinationLng = Number(bookingParams.dest_long ?? bookingParams.destinationLng);
+    const validCoordinate = (value: number, min: number, max: number) =>
+      Number.isFinite(value) && value >= min && value <= max;
+    if (
+      !validCoordinate(pickupLat, -90, 90) ||
+      !validCoordinate(destinationLat, -90, 90) ||
+      !validCoordinate(pickupLng, -180, 180) ||
+      !validCoordinate(destinationLng, -180, 180) ||
+      (pickupLat === destinationLat && pickupLng === destinationLng)
+    ) {
+      res.status(422).json({ error: 'Valid, distinct pickup and destination coordinates are required.' });
+      return;
+    }
 
     const pickupAddress = String(
       bookingParams.originAddresses || bookingParams.pickupAddress || 'Tartu Pickup'
@@ -186,23 +212,14 @@ router.post('/book_a_car', requireAuth, async (req: AuthRequest, res) => {
       ? String(bookingParams.paymentMethod)
       : 'wallet';
 
+    // Client-provided distance and duration are display hints only and must
+    // never influence the amount charged.
     const straightMeters = haversineMeters(pickupLat, pickupLng, destinationLat, destinationLng);
-    const distanceMeters =
-      Number(bookingParams.distanceMeters) > 0
-        ? Number(bookingParams.distanceMeters)
-        : bookingParams.distance
-          ? parseDistanceMeters(bookingParams.distance)
-          : Math.max(800, Math.round(straightMeters * 1.28));
-    const durationSeconds =
-      Number(bookingParams.durationSeconds) > 0
-        ? Number(bookingParams.durationSeconds)
-        : Math.max(180, Math.round((distanceMeters / 1000 / 32) * 3600));
-
+    const distanceMeters = Math.max(800, Math.round(straightMeters * 1.28));
+    const durationSeconds = Math.max(180, Math.round((distanceMeters / 1000 / 32) * 3600));
     const distanceText =
-      bookingParams.distance ||
-      (distanceMeters >= 1000 ? `${(distanceMeters / 1000).toFixed(1)} km` : `${distanceMeters} m`);
-    const durationText =
-      bookingParams.duration || `${Math.max(1, Math.round(durationSeconds / 60))} mins`;
+      distanceMeters >= 1000 ? `${(distanceMeters / 1000).toFixed(1)} km` : `${distanceMeters} m`;
+    const durationText = `${Math.max(1, Math.round(durationSeconds / 60))} mins`;
 
     let discountPercent = 0;
     let maxDiscount = 0;
