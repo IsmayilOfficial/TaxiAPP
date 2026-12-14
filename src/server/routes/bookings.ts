@@ -653,7 +653,8 @@ router.patch('/reject_order', requireAuth, requireRole('driver'), async (req: Au
         .select()
         .from(bookings)
         .where(and(eq(bookings.id, bookingId), eq(bookings.driverId, req.currentUser!.id)))
-        .limit(1);
+        .limit(1)
+        .for('update');
 
       if (!existing) {
         return { notFound: true };
