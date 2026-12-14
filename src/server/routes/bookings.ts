@@ -1,6 +1,6 @@
 import crypto from 'crypto';
 import express from 'express';
-import { and, desc, eq, ilike, inArray, or } from 'drizzle-orm';
+import { and, desc, eq, gte, ilike, inArray, or, sql } from 'drizzle-orm';
 import { db } from '../../db/index.ts';
 import {
   bookings,
@@ -711,105 +711,109 @@ async function completeRideTransaction(bookingId: number, actorUserId: number, a
     const [booking] = await tx.select().from(bookings).where(eq(bookings.id, bookingId)).limit(1);
     if (!booking) return { status: 404 as const, error: 'Booking not found' };
 
+    // A customer must never be able to complete a ride or trigger financial settlement.
+    if (actorRole !== 'driver' && actorRole !== 'admin') {
+      return { status: 403 as const, error: 'Only the assigned driver or an admin may complete a ride' };
+    }
     if (actorRole === 'driver' && booking.driverId !== actorUserId) {
       return { status: 403 as const, error: 'Forbidden' };
     }
-    if (!['ACCEPTED', 'DRIVER_ARRIVING', 'DRIVER_ARRIVED', 'IN_PROGRESS'].includes(booking.status)) {
-      return { status: 409 as const, error: `Cannot complete ride from status ${booking.status}` };
+    if (booking.status !== 'IN_PROGRESS') {
+      return { status: 409 as const, error: `Cannot complete ride from status ${booking.status}; ride must be IN_PROGRESS` };
     }
 
     const finalFare = Number(booking.estimatedFare.toFixed(2));
     const commission = Number((finalFare * 0.15).toFixed(2));
-    const driverPayout = Number((finalFare - commission).toFixed(2));
+    const calculatedPayout = Number((finalFare - commission).toFixed(2));
 
-    let paymentStatus = 'paid';
-    if (booking.paymentMethod === 'wallet') {
-      const [cust] = await tx.select().from(users).where(eq(users.id, booking.customerId)).limit(1);
-      if (cust && cust.walletBalance >= finalFare) {
-        await tx
-          .update(users)
-          .set({
-            walletBalance: Number((cust.walletBalance - finalFare).toFixed(2)),
-            updatedAt: new Date(),
-          })
-          .where(eq(users.id, cust.id));
-      } else {
-        paymentStatus = 'pending';
-      }
-    }
-
-    if (booking.driverId) {
-      const [drvUser] = await tx.select().from(users).where(eq(users.id, booking.driverId)).limit(1);
-      if (drvUser) {
-        await tx
-          .update(users)
-          .set({
-            walletBalance: Number((drvUser.walletBalance + driverPayout).toFixed(2)),
-            updatedAt: new Date(),
-          })
-          .where(eq(users.id, drvUser.id));
-      }
-
-      const [drvProf] = await tx
-        .select()
-        .from(driverProfiles)
-        .where(eq(driverProfiles.userId, booking.driverId))
-        .limit(1);
-      if (drvProf) {
-        await tx
-          .update(driverProfiles)
-          .set({
-            totalRides: drvProf.totalRides + 1,
-            availabilityStatus: 'Available',
-            updatedAt: new Date(),
-          })
-          .where(eq(driverProfiles.id, drvProf.id));
-      }
-    }
-
+    // Claim completion atomically. Concurrent/replayed requests cannot pay twice.
     const [updatedBooking] = await tx
       .update(bookings)
-      .set({
-        status: 'COMPLETED',
-        finalFare,
-        paymentStatus,
-        updatedAt: new Date(),
-      })
-      .where(eq(bookings.id, booking.id))
+      .set({ status: 'COMPLETED', finalFare, updatedAt: new Date() })
+      .where(and(eq(bookings.id, booking.id), eq(bookings.status, 'IN_PROGRESS')))
       .returning();
+    if (!updatedBooking) {
+      return { status: 409 as const, error: 'Ride has already been completed or its status changed' };
+    }
+
+    // A wallet charge is captured only if the balance can be debited atomically.
+    // Cash is not considered settled by the server: the driver collects it offline.
+    let paymentStatus = 'pending';
+    let settled = false;
+    if (booking.paymentMethod === 'wallet') {
+      const [debitedCustomer] = await tx
+        .update(users)
+        .set({
+          walletBalance: sql`${users.walletBalance} - ${finalFare}`,
+          updatedAt: new Date(),
+        })
+        .where(and(eq(users.id, booking.customerId), gte(users.walletBalance, finalFare)))
+        .returning({ id: users.id });
+      settled = Boolean(debitedCustomer);
+      if (settled) paymentStatus = 'paid';
+    }
+
+    const driverPayout = settled ? calculatedPayout : 0;
+    if (booking.driverId) {
+      if (settled) {
+        await tx
+          .update(users)
+          .set({
+            walletBalance: sql`${users.walletBalance} + ${driverPayout}`,
+            updatedAt: new Date(),
+          })
+          .where(eq(users.id, booking.driverId));
+      }
+
+      await tx
+        .update(driverProfiles)
+        .set({
+          totalRides: sql`${driverProfiles.totalRides} + 1`,
+          availabilityStatus: 'Available',
+          updatedAt: new Date(),
+        })
+        .where(eq(driverProfiles.userId, booking.driverId));
+    }
+
+    await tx
+      .update(bookings)
+      .set({ paymentStatus, updatedAt: new Date() })
+      .where(eq(bookings.id, booking.id));
 
     await tx
       .update(payments)
       .set({
         amount: finalFare,
-        status: paymentStatus === 'paid' ? 'captured' : 'pending',
+        status: settled ? 'captured' : 'pending',
       })
       .where(eq(payments.bookingId, booking.id));
 
-    await tx.insert(transactions).values([
-      {
-        userId: booking.customerId,
-        bookingId: booking.id,
-        type: 'ride_payment',
-        amount: finalFare,
-        platformCommission: commission,
-        driverPayout,
-        description: `Trip ${booking.bookingCode}: ${booking.pickupAddress} → ${booking.destinationAddress}`,
-      },
-      ...(booking.driverId
-        ? [
-            {
+    // Never create a paid ledger entry for cash that has not been verified,
+    // or for a wallet payment whose atomic debit failed.
+    if (settled) {
+      await tx.insert(transactions).values([
+        {
+          userId: booking.customerId,
+          bookingId: booking.id,
+          type: 'ride_payment',
+          amount: finalFare,
+          platformCommission: commission,
+          driverPayout: calculatedPayout,
+          description: `Trip ${booking.bookingCode}: ${booking.pickupAddress} → ${booking.destinationAddress}`,
+        },
+        ...(booking.driverId
+          ? [{
               userId: booking.driverId,
               bookingId: booking.id,
               type: 'driver_earning',
-              amount: driverPayout,
+              amount: calculatedPayout,
               platformCommission: commission,
-              driverPayout,
+              driverPayout: calculatedPayout,
               description: `85% driver payout for ${booking.bookingCode}`,
-            },
-          ]
-        : []),
-    ]);
+            }]
+          : []),
+      ]);
+    }
 
     const [custNotif] = await tx
       .insert(notifications)
@@ -817,16 +821,18 @@ async function completeRideTransaction(bookingId: number, actorUserId: number, a
         userId: booking.customerId,
         bookingId: booking.id,
         title: `Trip ${booking.bookingCode} Completed`,
-        message: `Total fare €${finalFare.toFixed(2)} settled via ${booking.paymentMethod}. Please rate your driver!`,
+        message: settled
+          ? `Total fare €${finalFare.toFixed(2)} was paid from your wallet. Please rate your driver!`
+          : `Trip completed. Payment of €${finalFare.toFixed(2)} is still pending confirmation. Please contact support if needed.`,
         type: 'payment',
       })
       .returning();
 
     return {
       status: 200 as const,
-      booking: updatedBooking,
+      booking: { ...updatedBooking, paymentStatus },
       driverPayout,
-      commission,
+      commission: settled ? commission : 0,
       custNotif,
     };
   });
