@@ -18,7 +18,6 @@ import {
   calculateServerFare,
   estimateAllCategories,
   haversineMeters,
-  parseDistanceMeters,
   VEHICLE_CATEGORIES,
 } from '../utils/geo.ts';
 import { emitBookingUpdate, emitDriverRequest, emitNotification } from '../services/realtime.ts';
