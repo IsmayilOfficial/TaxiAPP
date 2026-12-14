@@ -22,6 +22,7 @@ This phase closes unsafe defaults and prevents unverified wallet credits. It is 
 - Ride completion now requires the assigned driver or an admin, and only an `IN_PROGRESS` ride can be completed. The booking status is claimed with a conditional update inside the transaction to prevent replayed completion requests from paying twice.
 - Wallet settlement uses an atomic balance-checked debit. A driver wallet credit and paid ledger entries are created only after that debit succeeds.
 - Cash rides remain `pending` in the platform ledger because cash collection happens offline and is not verified by the server. The app must not treat a completed cash ride as a captured electronic payment.
+- Driver availability is reserved atomically when a ride is assigned; a decline releases the driver and atomically reserves an eligible replacement, preventing overlapping assignments.
 - Add an explicit, audited cash-collection confirmation workflow and a refund/dispute workflow before production financial operations.
 
 ## Phase 2 — ride settlement safeguards
