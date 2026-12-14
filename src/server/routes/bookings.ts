@@ -211,6 +211,14 @@ router.post('/book_a_car', requireAuth, async (req: AuthRequest, res) => {
       ? String(bookingParams.paymentMethod)
       : 'wallet';
 
+    if (paymentMethod === 'card') {
+      res.status(503).json({
+        error: 'Card payments are temporarily unavailable until secure payment processing is configured.',
+        code: 'CARD_PAYMENTS_NOT_CONFIGURED',
+      });
+      return;
+    }
+
     // Client-provided distance and duration are display hints only and must
     // never influence the amount charged.
     const straightMeters = haversineMeters(pickupLat, pickupLng, destinationLat, destinationLng);
