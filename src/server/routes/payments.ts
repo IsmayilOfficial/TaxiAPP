@@ -50,10 +50,8 @@ router.get('/payments/summary', requireAuth, async (req: AuthRequest, res) => {
         {
           id: 'card',
           label: 'Credit / Debit Card',
-          status: process.env['STRIPE_SECRET_KEY'] ? 'active' : 'unconfigured',
-          description: process.env['STRIPE_SECRET_KEY']
-            ? 'Live card processing enabled.'
-            : 'External Stripe gateway is not configured in this environment; card rides record pending ledger authorization.',
+          status: 'unconfigured',
+          description: 'Card payments are disabled until payment intents and verified webhook reconciliation are implemented.',
         },
       ],
       payments: userPayments,
@@ -88,7 +86,7 @@ router.post('/payments/webhook', express.raw({ type: 'application/json' }), (req
 
   const timestamp = parts['t'];
   const signature = parts['v1'];
-  if (!timestamp || !signature || !/^\\d+$/.test(timestamp)) {
+  if (!timestamp || !signature || !/^\d+$/.test(timestamp)) {
     res.status(400).json({ error: 'Malformed webhook signature header' });
     return;
   }
