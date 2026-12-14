@@ -658,10 +658,18 @@ router.patch('/reject_order', requireAuth, requireRole('driver'), async (req: Au
       if (!existing) {
         return { notFound: true };
       }
+      if (!['REQUESTED', 'MATCHING'].includes(existing.status)) {
+        return { conflict: true };
+      }
 
+      // Release the declining driver before searching for a replacement.
       await tx
         .update(driverProfiles)
-        .set({ rejectionTime: new Date(), updatedAt: new Date() })
+        .set({
+          rejectionTime: new Date(),
+          availabilityStatus: 'Available',
+          updatedAt: new Date(),
+        })
         .where(eq(driverProfiles.userId, req.currentUser!.id));
 
       const candidates = await tx
@@ -675,7 +683,20 @@ router.patch('/reject_order', requireAuth, requireRole('driver'), async (req: Au
         );
 
       const alt = candidates.find((c) => c.userId !== req.currentUser!.id);
-      if (!alt) {
+      const claimedAlt = alt
+        ? (await tx
+            .update(driverProfiles)
+            .set({ availabilityStatus: 'Busy', updatedAt: new Date() })
+            .where(
+              and(
+                eq(driverProfiles.id, alt.id),
+                eq(driverProfiles.availabilityStatus, 'Available'),
+                eq(driverProfiles.verificationStatus, 'verified')
+              )
+            )
+            .returning())[0]
+        : null;
+      if (!alt || !claimedAlt) {
         const [rejected] = await tx
           .update(bookings)
           .set({ status: 'REJECTED', driverId: null, updatedAt: new Date() })
@@ -701,11 +722,15 @@ router.patch('/reject_order', requireAuth, requireRole('driver'), async (req: Au
         .where(eq(bookings.id, bookingId))
         .returning();
 
-      return { reassigned: true, booking: reassigned, altProfile: alt };
+      return { reassigned: true, booking: reassigned, altProfile: claimedAlt };
     });
 
     if ('notFound' in outcome && outcome.notFound) {
       res.status(404).json({ error: 'Booking not found' });
+      return;
+    }
+    if ('conflict' in outcome && outcome.conflict) {
+      res.status(409).json({ error: 'Only an unaccepted ride request can be declined' });
       return;
     }
 
