@@ -75,7 +75,7 @@
               </td>
               <td>
                 <div class="tx-mono" style="font-size: 12px;">{{ r.paymentMethod.toUpperCase() }}</div>
-                <div class="tx-muted" style="font-size: 11.5px;">{{ r.paymentStatus }}</div>
+                <div class="tx-muted" style="font-size: 11.5px;">{{ formatPaymentStatus(r) }}</div>
               </td>
               <td>
                 <span class="tx-status-tag" :class="statusClass(r.status)">
@@ -132,9 +132,9 @@
           <div><strong>Distance &amp; Duration:</strong> {{ selectedReceipt.distanceText }} · {{ selectedReceipt.durationText }}</div>
           <div><strong>Vehicle Tier:</strong> {{ selectedReceipt.vehicleCategory }}</div>
           <div v-if="selectedReceipt.driver"><strong>Driver:</strong> {{ selectedReceipt.driver.fullName }}</div>
-          <div><strong>Payment:</strong> {{ selectedReceipt.paymentMethod.toUpperCase() }} ({{ selectedReceipt.paymentStatus }})</div>
+          <div><strong>Payment:</strong> {{ selectedReceipt.paymentMethod.toUpperCase() }} ({{ formatPaymentStatus(selectedReceipt) }})</div>
           <div style="border-top: 1px solid var(--tx-border); padding-top: 8px; display: flex; justify-content: space-between; font-size: 16px;">
-            <strong>Total Charged</strong>
+            <strong>{{ selectedReceipt.paymentStatus === 'paid' ? 'Total Settled' : 'Total Fare' }}</strong>
             <strong class="tx-num" style="color: var(--tx-accent);">
               €{{ Number(selectedReceipt.finalFare || selectedReceipt.estimatedFare).toFixed(2) }}
             </strong>
@@ -199,6 +199,16 @@ export default {
     formatDate(iso) {
       if (!iso) return '—';
       return new Date(iso).toLocaleString();
+    },
+    formatPaymentStatus(row) {
+      if (!row) return '';
+      if (row.paymentStatus === 'paid') {
+        return row.paymentMethod === 'cash' ? 'Cash confirmed' : 'Paid';
+      }
+      if (row.paymentMethod === 'cash' && row.status === 'COMPLETED') {
+        return 'Awaiting cash confirmation';
+      }
+      return row.paymentStatus || 'pending';
     },
     statusClass(status) {
       if (status === 'COMPLETED') return 'tx-status-tag--success';

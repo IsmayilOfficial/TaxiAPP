@@ -54,16 +54,38 @@
       <div style="display: flex; flex-direction: column; gap: 20px;">
         <div class="tx-card">
           <h3 style="margin: 0 0 12px;">Wallet &amp; Payment Methods</h3>
-          <div class="tx-surface-sub" style="padding: 16px; display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px;">
-            <div>
-              <div class="tx-label">Current Balance</div>
-              <div class="tx-num" style="font-size: 30px; font-weight: 700; color: var(--tx-accent);">
-                €{{ wallet }}
+          <div class="tx-surface-sub" style="padding: 16px; margin-bottom: 16px;">
+            <div style="display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap;">
+              <div>
+                <div class="tx-label">Current Balance</div>
+                <div class="tx-num" style="font-size: 30px; font-weight: 700; color: var(--tx-accent);">
+                  €{{ wallet }}
+                </div>
+              </div>
+              <div style="display: flex; gap: 8px; align-items: center;">
+                <input
+                  v-model.number="topUpAmount"
+                  type="number"
+                  min="5"
+                  max="500"
+                  disabled
+                  title="Wallet top-ups are temporarily disabled"
+                  class="tx-input"
+                  style="width: 100px; opacity: 0.55; cursor: not-allowed;"
+                />
+                <button
+                  type="button"
+                  disabled
+                  title="Wallet top-ups are temporarily disabled"
+                  class="tx-btn tx-btn-secondary"
+                  style="opacity: 0.65; cursor: not-allowed;"
+                >
+                  Top-Up Disabled
+                </button>
               </div>
             </div>
-            <div style="display: flex; gap: 8px; align-items: center;">
-              <input v-model.number="topUpAmount" type="number" min="5" max="500" class="tx-input" style="width: 100px;" />
-              <button type="button" class="tx-btn tx-btn-primary" @click="handleTopUp">Top Up</button>
+            <div class="tx-muted" style="font-size: 12px; margin-top: 10px;">
+              Online wallet top-ups are temporarily disabled until verified payment-provider reconciliation is configured. Existing starter or prepaid wallet balances remain usable alongside Cash to Driver.
             </div>
           </div>
 
@@ -73,7 +95,7 @@
               <div class="tx-muted" style="font-size: 12.5px;">{{ m.description }}</div>
             </div>
             <span class="tx-status-tag" :class="m.status === 'active' ? 'tx-status-tag--success' : 'tx-status-tag--warning'">
-              {{ m.status === 'active' ? 'Active' : 'Unconfigured' }}
+              {{ m.status === 'active' ? 'Active' : 'Disabled' }}
             </span>
           </div>
         </div>
@@ -200,11 +222,11 @@ export default {
       }
     },
     async handleTopUp() {
-      try {
-        await this.$store.dispatch('topUpWallet', this.topUpAmount);
-      } catch (err) {
-        this.$store.dispatch('notification/pushToast', { title: 'Top-Up Failed', message: err.message, variant: 'error' });
-      }
+      this.$store.dispatch('notification/pushToast', {
+        title: 'Top-Ups Disabled',
+        message: 'Wallet top-ups are disabled until verified payment-provider reconciliation is configured.',
+        variant: 'info',
+      });
     },
     async changePassword() {
       try {

@@ -256,10 +256,19 @@ router.get('/driver/dashboard', requireAuth, requireRole('driver'), async (req: 
         ['ACCEPTED', 'DRIVER_ARRIVING', 'DRIVER_ARRIVED', 'IN_PROGRESS'].includes(b.status)
       ) || null;
 
+    const pendingCashConfirmations = enrichedBookings.filter(
+      (b) => b.status === 'COMPLETED' && b.paymentMethod === 'cash' && b.paymentStatus === 'pending'
+    );
+
     const earningTx = await db
       .select()
       .from(transactions)
-      .where(and(eq(transactions.userId, userId), eq(transactions.type, 'driver_earning')))
+      .where(
+        and(
+          eq(transactions.userId, userId),
+          inArray(transactions.type, ['driver_earning', 'driver_cash_collected'])
+        )
+      )
       .orderBy(desc(transactions.createdAt));
 
     const now = new Date();
@@ -297,6 +306,7 @@ router.get('/driver/dashboard', requireAuth, requireRole('driver'), async (req: 
       },
       incomingRequests,
       activeRide,
+      pendingCashConfirmations,
       recentRides: enrichedBookings.slice(0, 12),
     });
   } catch (err) {
@@ -311,7 +321,12 @@ router.get('/driver/earnings', requireAuth, requireRole('driver'), async (req: A
     const txRows = await db
       .select()
       .from(transactions)
-      .where(and(eq(transactions.userId, userId), eq(transactions.type, 'driver_earning')))
+      .where(
+        and(
+          eq(transactions.userId, userId),
+          inArray(transactions.type, ['driver_earning', 'driver_cash_collected'])
+        )
+      )
       .orderBy(desc(transactions.createdAt));
 
     const now = new Date();

@@ -1,5 +1,6 @@
 import express from 'express';
-import { calculateServerFare, estimateAllCategories, haversineMeters } from '../utils/geo.ts';
+import { calculateServerFare, estimateAllCategories } from '../utils/geo.ts';
+import { computeServerRoute, getMapsApiKey, isMapsQuotaStatus } from '../services/routing.ts';
 
 const router = express.Router();
 
@@ -63,14 +64,11 @@ const TARTU_LANDMARKS = [
 ];
 
 function getMapsKey(): string {
-  return process.env['VITE_GOOGLE_MAPS_API_KEY'] || '';
+  return getMapsApiKey();
 }
 
 function isQuotaStatus(status: number, bodyText = ''): boolean {
-  return (
-    status === 429 ||
-    (status === 403 && /quota|rateLimitExceeded|OVER_QUERY_LIMIT|RESOURCE_EXHAUSTED/i.test(bodyText))
-  );
+  return isMapsQuotaStatus(status, bodyText);
 }
 
 router.get('/maps/config', (_req, res) => {
@@ -299,86 +297,24 @@ router.post('/maps/route', async (req, res) => {
   const dLat = Number(destinationLat) || 58.3852;
   const dLng = Number(destinationLng) || 26.735;
 
-  const fallbackMeters = Math.max(800, Math.round(haversineMeters(pLat, pLng, dLat, dLng) * 1.28));
-  const fallbackSeconds = Math.max(180, Math.round((fallbackMeters / 1000 / 32) * 3600));
-  const buildFallback = () => ({
-    distanceMeters: fallbackMeters,
-    durationSeconds: fallbackSeconds,
-    distanceText:
-      fallbackMeters >= 1000 ? `${(fallbackMeters / 1000).toFixed(1)} km` : `${fallbackMeters} m`,
-    durationText: `${Math.max(1, Math.round(fallbackSeconds / 60))} mins`,
-    encodedPolyline: '',
-    categories: estimateAllCategories(fallbackMeters, fallbackSeconds),
-    economyFare: calculateServerFare('Economy', fallbackMeters, fallbackSeconds),
-    mode: 'haversine_fallback',
-  });
+  const route = await computeServerRoute(pLat, pLng, dLat, dLng);
+  const payload = {
+    distanceMeters: route.distanceMeters,
+    durationSeconds: route.durationSeconds,
+    distanceText: route.distanceText,
+    durationText: route.durationText,
+    encodedPolyline: route.encodedPolyline,
+    categories: estimateAllCategories(route.distanceMeters, route.durationSeconds),
+    economyFare: calculateServerFare('Economy', route.distanceMeters, route.durationSeconds),
+    mode: route.mode,
+  };
 
-  const apiKey = getMapsKey();
-  if (!apiKey) {
-    res.json(buildFallback());
+  if (route.quotaExceeded) {
+    res.status(429).json({ error: 'QUOTA_EXCEEDED', fallback: payload });
     return;
   }
 
-  try {
-    const response = await fetch('https://routes.googleapis.com/directions/v2:computeRoutes', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'X-Goog-Api-Key': apiKey,
-        'X-Goog-FieldMask': 'routes.duration,routes.distanceMeters,routes.polyline.encodedPolyline',
-      },
-      body: JSON.stringify({
-        origin: { location: { latLng: { latitude: pLat, longitude: pLng } } },
-        destination: { location: { latLng: { latitude: dLat, longitude: dLng } } },
-        travelMode: 'DRIVE',
-        routingPreference: 'TRAFFIC_AWARE',
-      }),
-    });
-
-    if (!response.ok) {
-      const errText = await response.text();
-      if (isQuotaStatus(response.status, errText)) {
-        res.status(429).json({ error: 'QUOTA_EXCEEDED', fallback: buildFallback() });
-        return;
-      }
-      res.json(buildFallback());
-      return;
-    }
-
-    const data = (await response.json()) as {
-      routes?: Array<{
-        distanceMeters?: number;
-        duration?: string;
-        polyline?: { encodedPolyline?: string };
-      }>;
-    };
-
-    const route = data.routes && data.routes[0];
-    if (!route) {
-      res.json(buildFallback());
-      return;
-    }
-
-    const distanceMeters = Number(route.distanceMeters) || fallbackMeters;
-    const durationSeconds = route.duration
-      ? Math.max(60, parseInt(route.duration.replace('s', ''), 10) || fallbackSeconds)
-      : fallbackSeconds;
-
-    res.json({
-      distanceMeters,
-      durationSeconds,
-      distanceText:
-        distanceMeters >= 1000 ? `${(distanceMeters / 1000).toFixed(1)} km` : `${distanceMeters} m`,
-      durationText: `${Math.max(1, Math.round(durationSeconds / 60))} mins`,
-      encodedPolyline: route.polyline?.encodedPolyline || '',
-      categories: estimateAllCategories(distanceMeters, durationSeconds),
-      economyFare: calculateServerFare('Economy', distanceMeters, durationSeconds),
-      mode: 'google_routes',
-    });
-  } catch (err) {
-    console.error('Routes API proxy error:', err);
-    res.json(buildFallback());
-  }
+  res.json(payload);
 });
 
 export default router;

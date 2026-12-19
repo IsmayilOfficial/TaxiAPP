@@ -97,7 +97,7 @@
           <select v-model="paymentMethod" class="tx-select">
             <option value="wallet">TAXIAPP Wallet (€{{ wallet }})</option>
             <option value="cash">Cash to Driver</option>
-            <option value="card">Card (Stripe Gateway Pending)</option>
+            <option value="card" disabled>Card (Temporarily Disabled — Gateway Pending)</option>
           </select>
         </div>
         <div>
@@ -108,6 +108,15 @@
               Apply
             </button>
           </div>
+        </div>
+      </div>
+
+      <div class="tx-surface-sub" style="margin-top: 10px; padding: 10px 12px; font-size: 12px;">
+        <span class="tx-muted">
+          Card payments and online wallet top-ups are temporarily disabled until payment-provider verification is configured. Pay using existing wallet credit or choose <strong>Cash to Driver</strong>.
+        </span>
+        <div v-if="isAuthenticated && paymentMethod === 'wallet' && insufficientWallet" style="color: var(--tx-warning); margin-top: 4px; font-weight: 600;">
+          Wallet balance (€{{ wallet }}) is below the €{{ selectedFare.toFixed(2) }} fare — switch to Cash to Driver to book.
         </div>
       </div>
 
@@ -226,6 +235,9 @@ export default {
     wallet() {
       return this.$store.getters.wallet;
     },
+    insufficientWallet() {
+      return Number(this.wallet || 0) < this.selectedFare;
+    },
     selectedFare() {
       const cat = this.categories.find((c) => c.id === this.selectedCategory) || this.categories[0];
       return Number(cat ? cat.estimatedFare : 5.0);
@@ -304,36 +316,28 @@ export default {
     },
     async calculateRoute() {
       try {
-        const route = await apiRequest('/maps/route', {
-          method: 'POST',
-          body: {
-            pickupLat: this.pickupLat,
-            pickupLng: this.pickupLng,
-            destinationLat: this.destinationLat,
-            destinationLng: this.destinationLng,
-          },
-        });
-        this.routeData = route;
-
         const est = await this.$store.dispatch('booking/estimateRide', {
           pickupLat: this.pickupLat,
           pickupLng: this.pickupLng,
           destinationLat: this.destinationLat,
           destinationLng: this.destinationLng,
-          distanceMeters: route.distanceMeters,
-          durationSeconds: route.durationSeconds,
           promoCode: this.promoCode,
         });
-        if (est && Array.isArray(est.categories)) {
-          this.categories = est.categories;
-        }
-      } catch (err) {
-        if (err.data && err.data.fallback) {
-          this.routeData = err.data.fallback;
-          if (err.data.fallback.categories) {
-            this.categories = err.data.fallback.categories;
+        if (est) {
+          this.routeData = {
+            distanceMeters: est.distanceMeters,
+            durationSeconds: est.durationSeconds,
+            distanceText: est.distanceText,
+            durationText: est.durationText,
+            encodedPolyline: est.encodedPolyline || '',
+            mode: est.routeMode || 'haversine_fallback',
+          };
+          if (Array.isArray(est.categories)) {
+            this.categories = est.categories;
           }
         }
+      } catch (err) {
+        this.errorMsg = err.message || 'Unable to compute route estimate';
       }
     },
     async confirmBooking() {

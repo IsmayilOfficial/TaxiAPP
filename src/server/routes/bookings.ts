@@ -13,13 +13,13 @@ import {
   users,
   vehicles,
 } from '../../db/schema.ts';
-import { requireAuth, requireRole, type AuthRequest } from '../middleware/auth.ts';
+import { recordAuditLog, requireAuth, requireRole, type AuthRequest } from '../middleware/auth.ts';
 import {
   calculateServerFare,
-  estimateAllCategories,
   haversineMeters,
   VEHICLE_CATEGORIES,
 } from '../utils/geo.ts';
+import { computeServerRoute } from '../services/routing.ts';
 import { emitBookingUpdate, emitDriverRequest, emitNotification } from '../services/realtime.ts';
 
 const router = express.Router();
@@ -119,11 +119,11 @@ router.post('/bookings/estimate', async (req, res) => {
     }
 
     // Never trust client-submitted distance or duration for fare calculation.
-    // Until a server-side routing provider is configured, use a conservative
-    // server-derived estimate from the coordinates.
-    const straightMeters = haversineMeters(pLat, pLng, dLat, dLng);
-    const meters = Math.max(800, Math.round(straightMeters * 1.28));
-    const seconds = Math.max(180, Math.round((meters / 1000 / 32) * 3600));
+    // Derive route distance/time via server-side Google Routes API with
+    // deterministic Haversine fallback when unconfigured or unreachable.
+    const route = await computeServerRoute(pLat, pLng, dLat, dLng);
+    const meters = route.distanceMeters;
+    const seconds = route.durationSeconds;
 
     let promo: typeof promotions.$inferSelect | null = null;
     if (promoCode) {
@@ -155,8 +155,10 @@ router.post('/bookings/estimate', async (req, res) => {
     res.json({
       distanceMeters: meters,
       durationSeconds: seconds,
-      distanceText: meters >= 1000 ? `${(meters / 1000).toFixed(1)} km` : `${meters} m`,
-      durationText: `${Math.max(1, Math.round(seconds / 60))} mins`,
+      distanceText: route.distanceText,
+      durationText: route.durationText,
+      encodedPolyline: route.encodedPolyline,
+      routeMode: route.mode,
       categories,
       promoApplied: promo
         ? { code: promo.code, discountPercent: promo.discountPercent, maxDiscount: promo.maxDiscount }
@@ -219,14 +221,13 @@ router.post('/book_a_car', requireAuth, async (req: AuthRequest, res) => {
       return;
     }
 
-    // Client-provided distance and duration are display hints only and must
-    // never influence the amount charged.
-    const straightMeters = haversineMeters(pickupLat, pickupLng, destinationLat, destinationLng);
-    const distanceMeters = Math.max(800, Math.round(straightMeters * 1.28));
-    const durationSeconds = Math.max(180, Math.round((distanceMeters / 1000 / 32) * 3600));
-    const distanceText =
-      distanceMeters >= 1000 ? `${(distanceMeters / 1000).toFixed(1)} km` : `${distanceMeters} m`;
-    const durationText = `${Math.max(1, Math.round(durationSeconds / 60))} mins`;
+    // Client-provided distance and duration are never trusted for pricing.
+    // Compute authoritative route distance/duration via Google Routes API with Haversine fallback.
+    const serverRoute = await computeServerRoute(pickupLat, pickupLng, destinationLat, destinationLng);
+    const distanceMeters = serverRoute.distanceMeters;
+    const durationSeconds = serverRoute.durationSeconds;
+    const distanceText = serverRoute.distanceText;
+    const durationText = serverRoute.durationText;
 
     let discountPercent = 0;
     let maxDiscount = 0;
@@ -1104,5 +1105,163 @@ router.patch('/rate_driver', requireAuth, async (req: AuthRequest, res) => {
     res.status(500).json({ error: 'Unable to submit rating' });
   }
 });
+
+router.post(
+  '/bookings/:id/confirm-cash',
+  requireAuth,
+  requireRole('driver', 'admin'),
+  async (req: AuthRequest, res) => {
+    try {
+      const bookingId = Number(req.params['id']);
+      if (!Number.isInteger(bookingId) || bookingId <= 0) {
+        res.status(400).json({ error: 'Valid booking ID is required' });
+        return;
+      }
+
+      const confirmationNote = String((req.body && req.body.note) || '')
+        .trim()
+        .slice(0, 240);
+      const actorId = req.currentUser!.id;
+      const actorRole = req.currentUser!.role;
+
+      const outcome = await db.transaction(async (tx) => {
+        const [booking] = await tx
+          .select()
+          .from(bookings)
+          .where(eq(bookings.id, bookingId))
+          .limit(1);
+
+        if (!booking) {
+          return { status: 404 as const, error: 'Booking not found' };
+        }
+        if (actorRole === 'driver' && booking.driverId !== actorId) {
+          return { status: 403 as const, error: 'Forbidden: booking is assigned to another driver' };
+        }
+        if (booking.status !== 'COMPLETED') {
+          return {
+            status: 409 as const,
+            error: `Cash collection can only be confirmed on COMPLETED trips (current status: ${booking.status})`,
+          };
+        }
+        if (booking.paymentMethod !== 'cash') {
+          return {
+            status: 422 as const,
+            error: `Cash confirmation only applies to cash bookings (method is ${booking.paymentMethod})`,
+          };
+        }
+        if (booking.paymentStatus !== 'pending') {
+          return { status: 409 as const, error: 'Cash collection has already been confirmed for this booking' };
+        }
+
+        const [updatedBooking] = await tx
+          .update(bookings)
+          .set({ paymentStatus: 'paid', updatedAt: new Date() })
+          .where(
+            and(
+              eq(bookings.id, booking.id),
+              eq(bookings.status, 'COMPLETED'),
+              eq(bookings.paymentMethod, 'cash'),
+              eq(bookings.paymentStatus, 'pending')
+            )
+          )
+          .returning();
+
+        if (!updatedBooking) {
+          return { status: 409 as const, error: 'Cash collection was already confirmed concurrently' };
+        }
+
+        const finalFare = Number((booking.finalFare ?? booking.estimatedFare).toFixed(2));
+        const commission = Number((finalFare * 0.15).toFixed(2));
+        const driverShare = Number((finalFare - commission).toFixed(2));
+
+        await tx
+          .update(payments)
+          .set({
+            amount: finalFare,
+            provider: 'cash_confirmed',
+            status: 'captured',
+          })
+          .where(eq(payments.bookingId, booking.id));
+
+        const noteSuffix = confirmationNote ? ` (${confirmationNote})` : '';
+        await tx.insert(transactions).values([
+          {
+            userId: booking.customerId,
+            bookingId: booking.id,
+            type: 'ride_payment',
+            amount: finalFare,
+            platformCommission: commission,
+            driverPayout: driverShare,
+            description: `Cash payment confirmed for ${booking.bookingCode}${noteSuffix}`,
+          },
+          ...(booking.driverId
+            ? [
+                {
+                  userId: booking.driverId,
+                  bookingId: booking.id,
+                  type: 'driver_cash_collected',
+                  amount: finalFare,
+                  platformCommission: commission,
+                  driverPayout: driverShare,
+                  description: `Driver confirmed €${finalFare.toFixed(2)} cash collected for ${booking.bookingCode}${noteSuffix}`,
+                },
+              ]
+            : []),
+        ]);
+
+        const [custNotif] = await tx
+          .insert(notifications)
+          .values({
+            userId: booking.customerId,
+            bookingId: booking.id,
+            title: `Cash Receipt Confirmed · ${booking.bookingCode}`,
+            message: `Driver confirmed receipt of €${finalFare.toFixed(2)} in cash for your trip.`,
+            type: 'payment',
+          })
+          .returning();
+
+        return {
+          status: 200 as const,
+          booking: updatedBooking,
+          finalFare,
+          commission,
+          driverShare,
+          custNotif,
+          noteSuffix,
+        };
+      });
+
+      if (outcome.status !== 200) {
+        res.status(outcome.status).json({ error: outcome.error });
+        return;
+      }
+
+      await recordAuditLog(
+        actorId,
+        'CASH_COLLECTION_CONFIRMED',
+        'booking',
+        outcome.booking.id,
+        `Confirmed €${outcome.finalFare.toFixed(2)} cash collection for ${outcome.booking.bookingCode}${outcome.noteSuffix}`,
+        req.ip
+      );
+
+      const hydrated = await hydrateBookings([outcome.booking]);
+      emitBookingUpdate(hydrated[0]);
+      if (outcome.custNotif) {
+        emitNotification(outcome.booking.customerId, outcome.custNotif);
+      }
+
+      res.json({
+        booking: hydrated[0],
+        confirmedAmount: outcome.finalFare,
+        commission: outcome.commission,
+        driverShare: outcome.driverShare,
+      });
+    } catch (err) {
+      console.error('Cash confirmation error:', err);
+      res.status(500).json({ error: 'Unable to confirm cash collection' });
+    }
+  }
+);
 
 export default router;

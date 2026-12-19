@@ -291,7 +291,7 @@ export default {
       faqs: [
         {
           q: 'How are ride fares calculated?',
-          a: 'Every quote is computed server-side using route distance, estimated traffic duration, your chosen vehicle category rate, and any active promo code.',
+          a: 'Every quote is computed server-side using Google Routes API distance and traffic duration (with deterministic Haversine fallback), your selected vehicle tier, and any active promo code.',
         },
         {
           q: 'Can I book a ride without installing an app?',
@@ -299,11 +299,11 @@ export default {
         },
         {
           q: 'How do driver verification and payouts work?',
-          a: 'Drivers upload license and vehicle details at registration. Operations verify credentials before enabling live dispatch. Drivers earn 85% of each settled fare.',
+          a: 'Drivers upload license and vehicle details at registration. Operations verify credentials before enabling live dispatch. Drivers earn 85% of each settled fare, with audited cash confirmation for cash trips.',
         },
         {
           q: 'What payment methods are supported?',
-          a: 'TAXIAPP Wallet and Cash to Driver are active immediately. External card gateway authorization is flagged transparently until Stripe keys are configured.',
+          a: 'Existing TAXIAPP Wallet credit and Cash to Driver are active. Online wallet top-ups and card payments are temporarily disabled until verified payment-provider reconciliation is configured.',
         },
       ],
     };

@@ -88,6 +88,15 @@ export default {
       await dispatch('refreshProfile', null, { root: true });
       return res;
     },
+    async confirmCash({ dispatch }, { id, note }) {
+      const res = await apiRequest(`/bookings/${id}/confirm-cash`, {
+        method: 'POST',
+        body: { note: note || '' },
+      });
+      await dispatch('fetchDashboard');
+      await dispatch('fetchEarnings');
+      return res;
+    },
     async updateVehicle({ dispatch }, vehicleData) {
       const res = await apiRequest('/driver/vehicle', {
         method: 'PATCH',

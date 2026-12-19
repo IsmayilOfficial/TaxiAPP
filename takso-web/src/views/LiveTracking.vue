@@ -48,7 +48,7 @@
               <strong class="tx-muted">DESTINATION:</strong> {{ booking.destinationAddress }}
             </div>
             <div class="tx-mono" style="font-size: 12.5px; margin-top: 10px; color: var(--tx-accent);">
-              {{ booking.distanceText }} · {{ booking.durationText }} · €{{ Number(booking.finalFare || booking.estimatedFare).toFixed(2) }} ({{ booking.paymentMethod.toUpperCase() }})
+              {{ booking.distanceText }} · {{ booking.durationText }} · €{{ Number(booking.finalFare || booking.estimatedFare).toFixed(2) }} ({{ paymentLabel }})
             </div>
           </div>
 
@@ -216,6 +216,17 @@ export default {
       if (this.booking.status === 'COMPLETED') return 'tx-status-tag--success';
       if (['CANCELLED', 'REJECTED'].includes(this.booking.status)) return 'tx-status-tag--error';
       return 'tx-status-tag--warning';
+    },
+    paymentLabel() {
+      if (!this.booking) return '';
+      const method = (this.booking.paymentMethod || 'wallet').toUpperCase();
+      if (this.booking.paymentStatus === 'paid') {
+        return method === 'CASH' ? 'CASH CONFIRMED' : `${method} PAID`;
+      }
+      if (this.booking.status === 'COMPLETED' && method === 'CASH') {
+        return 'CASH PENDING CONFIRMATION';
+      }
+      return `${method} · ${(this.booking.paymentStatus || 'pending').toUpperCase()}`;
     },
   },
   watch: {

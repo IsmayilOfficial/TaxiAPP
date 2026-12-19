@@ -119,7 +119,7 @@
                     <strong>Drop-off:</strong> {{ req.destinationAddress }}
                   </div>
                   <div class="tx-muted" style="font-size: 12.5px; margin-top: 6px;">
-                    Rider: {{ req.customerName }} · {{ req.distanceText }} · {{ req.durationText }}
+                    Rider: {{ req.customerName }} · {{ req.distanceText }} · {{ req.durationText }} · {{ (req.paymentMethod || 'wallet').toUpperCase() }}
                   </div>
                   <div style="display: flex; gap: 10px; margin-top: 12px;">
                     <button type="button" class="tx-btn tx-btn-primary tx-btn-sm" @click="acceptReq(req.id)">
@@ -154,7 +154,7 @@
                     <strong>Note:</strong> {{ dash.activeRide.rideInstructions }}
                   </div>
                   <div class="tx-mono" style="margin-top: 8px; color: var(--tx-accent);">
-                    Est. Fare €{{ Number(dash.activeRide.estimatedFare).toFixed(2) }} · Est. Payout €{{ (Number(dash.activeRide.estimatedFare) * 0.85).toFixed(2) }}
+                    Est. Fare €{{ Number(dash.activeRide.estimatedFare).toFixed(2) }} · Net Share (85%) €{{ (Number(dash.activeRide.estimatedFare) * 0.85).toFixed(2) }} · {{ (dash.activeRide.paymentMethod || 'wallet').toUpperCase() }}
                   </div>
                 </div>
 
@@ -184,12 +184,12 @@
                     Start Trip
                   </button>
                   <button
-                    v-if="['ACCEPTED', 'DRIVER_ARRIVING', 'DRIVER_ARRIVED', 'IN_PROGRESS'].includes(dash.activeRide.status)"
+                    v-if="dash.activeRide.status === 'IN_PROGRESS'"
                     type="button"
-                    class="tx-btn tx-btn-secondary"
+                    class="tx-btn tx-btn-primary"
                     @click="completeActiveRide(dash.activeRide.id)"
                   >
-                    Complete &amp; Settle Fare
+                    {{ dash.activeRide.paymentMethod === 'cash' ? 'Complete Trip (Cash Due)' : 'Complete &amp; Settle Fare' }}
                   </button>
                   <button
                     v-if="['ACCEPTED', 'DRIVER_ARRIVING', 'DRIVER_ARRIVED'].includes(dash.activeRide.status)"
@@ -199,6 +199,52 @@
                   >
                     Cancel
                   </button>
+                </div>
+                <div v-if="dash.activeRide.status !== 'IN_PROGRESS'" class="tx-muted" style="font-size: 12px; margin-top: 8px;">
+                  Progress the ride to <strong>In Progress</strong> upon passenger pickup before completing and settling the fare.
+                </div>
+              </div>
+            </div>
+
+            <!-- Audited Cash-Collection Confirmation Queue -->
+            <div class="tx-card" v-if="dash.pendingCashConfirmations && dash.pendingCashConfirmations.length > 0" style="border-color: var(--tx-warning);">
+              <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px;">
+                <div>
+                  <div class="tx-kicker" style="color: var(--tx-warning);">AUDITED SETTLEMENT REQUIRED</div>
+                  <h3 style="margin: 2px 0 0; font-size: 18px;">Pending Cash Confirmations ({{ dash.pendingCashConfirmations.length }})</h3>
+                </div>
+              </div>
+              <p class="tx-muted" style="font-size: 12.5px; margin: 0 0 12px;">
+                Completed cash rides remain pending in the platform ledger until you confirm physical cash was received from the rider.
+              </p>
+              <div style="display: flex; flex-direction: column; gap: 10px;">
+                <div v-for="c in dash.pendingCashConfirmations" :key="c.id" class="tx-surface-sub" style="padding: 14px;">
+                  <div style="display: flex; justify-content: space-between; align-items: center; gap: 10px;">
+                    <span class="tx-mono" style="font-weight: 700;">{{ c.bookingCode }} · {{ c.customerName }}</span>
+                    <span class="tx-num" style="font-weight: 700; color: var(--tx-accent);">
+                      €{{ Number(c.finalFare || c.estimatedFare).toFixed(2) }} CASH
+                    </span>
+                  </div>
+                  <div class="tx-muted" style="font-size: 12.5px; margin-top: 4px;">
+                    {{ c.pickupAddress }} → {{ c.destinationAddress }}
+                  </div>
+                  <div style="display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap;">
+                    <input
+                      v-model.trim="cashNotes[c.id]"
+                      type="text"
+                      class="tx-input"
+                      style="flex: 1; min-width: 180px;"
+                      placeholder="Optional cash receipt note..."
+                    />
+                    <button
+                      type="button"
+                      class="tx-btn tx-btn-primary btn-sm"
+                      :disabled="confirmingCashId === c.id"
+                      @click="confirmCashPayment(c)"
+                    >
+                      {{ confirmingCashId === c.id ? 'Confirming...' : `Confirm €${Number(c.finalFare || c.estimatedFare).toFixed(2)} Collected` }}
+                    </button>
+                  </div>
                 </div>
               </div>
             </div>
@@ -256,14 +302,20 @@
                 <thead>
                   <tr>
                     <th>Date</th>
+                    <th>Settlement</th>
                     <th>Description</th>
                     <th>Platform Fee (15%)</th>
-                    <th>Driver Payout (85%)</th>
+                    <th>Driver Share (85%)</th>
                   </tr>
                 </thead>
                 <tbody>
                   <tr v-for="tx in earnings.transactions" :key="tx.id">
                     <td class="tx-mono" style="font-size: 12px;">{{ new Date(tx.createdAt).toLocaleString() }}</td>
+                    <td>
+                      <span class="tx-status-tag" :class="tx.type === 'driver_cash_collected' ? 'tx-status-tag--warning' : 'tx-status-tag--success'">
+                        {{ tx.type === 'driver_cash_collected' ? 'Cash Confirmed' : 'Wallet Payout' }}
+                      </span>
+                    </td>
                     <td>{{ tx.description }}</td>
                     <td class="tx-num tx-muted">€{{ Number(tx.platformCommission).toFixed(2) }}</td>
                     <td class="tx-num" style="font-weight: 700; color: var(--tx-success);">
@@ -352,6 +404,8 @@ export default {
   data() {
     return {
       activeTab: 'dispatch',
+      confirmingCashId: null,
+      cashNotes: {},
       driverForm: { fullName: '', mobileNumber: '', licenseNumber: '' },
       vehicleForm: { make: '', model: '', plateNumber: '', year: 2024, color: '', category: 'Economy' },
     };
@@ -462,13 +516,47 @@ export default {
     async completeActiveRide(id) {
       try {
         const res = await this.$store.dispatch('driver/completeRide', id);
+        const b = res && res.booking;
+        if (b && b.paymentMethod === 'cash') {
+          this.$store.dispatch('notification/pushToast', {
+            title: 'Trip Completed · Cash Due',
+            message: `Confirm cash collection of €${Number(b.finalFare || b.estimatedFare).toFixed(2)} below once paid by the rider.`,
+            variant: 'info',
+          });
+        } else if (b && b.paymentStatus === 'paid') {
+          this.$store.dispatch('notification/pushToast', {
+            title: 'Ride Settled',
+            message: `Payout €${Number(res.driver_amount || 0).toFixed(2)} credited to wallet.`,
+            variant: 'success',
+          });
+        } else {
+          this.$store.dispatch('notification/pushToast', {
+            title: 'Trip Completed',
+            message: 'Trip finished; payment confirmation is still pending.',
+            variant: 'info',
+          });
+        }
+      } catch (err) {
+        this.$store.dispatch('notification/pushToast', { title: 'Completion Failed', message: err.message, variant: 'error' });
+      }
+    },
+    async confirmCashPayment(booking) {
+      this.confirmingCashId = booking.id;
+      try {
+        const res = await this.$store.dispatch('driver/confirmCash', {
+          id: booking.id,
+          note: this.cashNotes[booking.id] || '',
+        });
+        this.$delete(this.cashNotes, booking.id);
         this.$store.dispatch('notification/pushToast', {
-          title: 'Ride Settled',
-          message: `Payout €${Number(res.driver_amount || 0).toFixed(2)} credited to wallet.`,
+          title: 'Cash Collection Audited',
+          message: `Confirmed €${Number(res.confirmedAmount || 0).toFixed(2)} cash collected (85% net share €${Number(res.driverShare || 0).toFixed(2)}).`,
           variant: 'success',
         });
       } catch (err) {
-        this.$store.dispatch('notification/pushToast', { title: 'Completion Failed', message: err.message, variant: 'error' });
+        this.$store.dispatch('notification/pushToast', { title: 'Confirmation Failed', message: err.message, variant: 'error' });
+      } finally {
+        this.confirmingCashId = null;
       }
     },
     async saveDriverProfile() {

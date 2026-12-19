@@ -52,7 +52,7 @@
           <div class="tx-num" style="font-size: 28px; font-weight: 700; color: var(--tx-accent);">
             €{{ Number(dash.spending.walletBalance).toFixed(2) }}
           </div>
-          <div class="tx-muted" style="font-size: 12.5px; margin-top: 4px;">Available for instant rides</div>
+          <div class="tx-muted" style="font-size: 12.5px; margin-top: 4px;">Preloaded credit (top-ups disabled)</div>
         </div>
         <div class="tx-card">
           <div class="tx-label">This Month</div>
@@ -132,7 +132,7 @@
           <div style="display: flex; gap: 10px; flex-wrap: wrap;">
             <router-link to="/booktaxi" class="tx-btn tx-btn-secondary tx-btn-sm">New Ride</router-link>
             <router-link to="/history" class="tx-btn tx-btn-secondary tx-btn-sm">Receipts &amp; History</router-link>
-            <router-link to="/profile" class="tx-btn tx-btn-secondary tx-btn-sm">Top Up Wallet</router-link>
+            <router-link to="/profile" class="tx-btn tx-btn-secondary tx-btn-sm">Wallet &amp; Profile</router-link>
             <router-link to="/tracking" class="tx-btn tx-btn-secondary tx-btn-sm">Live Tracking</router-link>
           </div>
         </div>
