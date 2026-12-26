@@ -269,6 +269,9 @@
               :driver-location="driverMapLocation"
               :driver-info="driverMapInfo"
               :encoded-polyline="routePolyline"
+              :trip-status="activeMapTrip ? activeMapTrip.status : ''"
+              :estimated-duration-seconds="Number(activeMapTrip ? activeMapTrip.durationSeconds || 0 : 0)"
+              :estimated-distance-meters="Number(activeMapTrip ? activeMapTrip.distanceMeters || 0 : 0)"
               :live-telemetry="gpsStreaming"
               height="480px"
             />

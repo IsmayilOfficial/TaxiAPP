@@ -257,11 +257,15 @@
           <interactive-route-map
             mode="fleet"
             :fleet-drivers="liveDrivers"
+            :active-bookings="activeOpsBookings"
             :pickup="selectedOpsPickup"
             :destination="selectedOpsDest"
             :driver-location="selectedOpsDriverLoc"
             :driver-info="selectedOpsDriverInfo"
             :encoded-polyline="selectedOpsPolyline"
+            :trip-status="selectedOpsBooking ? selectedOpsBooking.status : ''"
+            :estimated-duration-seconds="Number(selectedOpsBooking ? selectedOpsBooking.durationSeconds || 0 : 0)"
+            :estimated-distance-meters="Number(selectedOpsBooking ? selectedOpsBooking.distanceMeters || 0 : 0)"
             height="520px"
             @select-driver="onSelectFleetDriver"
           />
@@ -693,7 +697,12 @@ export default {
     },
     onSelectFleetDriver(driver) {
       if (!driver) return;
-      this.selectedFleetDriverId = driver.driverId || driver.id;
+      const drvId = Number(driver.driverId || driver.id);
+      this.selectedFleetDriverId = drvId;
+      const activeMatch = this.activeOpsBookings.find((b) => Number(b.driverId) === drvId);
+      if (activeMatch) {
+        this.inspectOpsBooking(activeMatch);
+      }
     },
     async inspectOpsBooking(booking) {
       this.selectedOpsBooking = booking;

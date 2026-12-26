@@ -70,6 +70,129 @@ export async function loadGoogleMaps() {
   return mapsReadyPromise;
 }
 
+export function distanceMeters(a, b) {
+  if (!a || !b) return 0;
+  const R = 6371000;
+  const lat1 = (Number(a.lat) * Math.PI) / 180;
+  const lat2 = (Number(b.lat) * Math.PI) / 180;
+  const dLat = lat2 - lat1;
+  const dLng = ((Number(b.lng) - Number(a.lng)) * Math.PI) / 180;
+  const sinLat = Math.sin(dLat / 2);
+  const sinLng = Math.sin(dLng / 2);
+  const h = sinLat * sinLat + Math.cos(lat1) * Math.cos(lat2) * sinLng * sinLng;
+  return 2 * R * Math.atan2(Math.sqrt(h), Math.sqrt(1 - h));
+}
+
+export function computePolylineDistanceMeters(path) {
+  if (!Array.isArray(path) || path.length < 2) return 0;
+  let total = 0;
+  for (let i = 1; i < path.length; i += 1) {
+    total += distanceMeters(path[i - 1], path[i]);
+  }
+  return total;
+}
+
+export function projectPointOnPolyline(point, path) {
+  if (!point || !Array.isArray(path) || path.length < 2) {
+    return null;
+  }
+
+  const pLat = Number(point.lat);
+  const pLng = Number(point.lng);
+  const cosLat = Math.cos((pLat * Math.PI) / 180) || 1;
+
+  // Build cumulative distances along path
+  const cumMeters = [0];
+  for (let i = 1; i < path.length; i += 1) {
+    cumMeters.push(cumMeters[i - 1] + distanceMeters(path[i - 1], path[i]));
+  }
+  const totalMeters = cumMeters[cumMeters.length - 1] || 1;
+
+  let bestDistSq = Infinity;
+  let bestSegIdx = 0;
+  let bestT = 0;
+  let bestSnapped = { lat: Number(path[0].lat), lng: Number(path[0].lng) };
+
+  for (let i = 0; i < path.length - 1; i += 1) {
+    const a = path[i];
+    const b = path[i + 1];
+    const ax = Number(a.lng) * cosLat;
+    const ay = Number(a.lat);
+    const bx = Number(b.lng) * cosLat;
+    const by = Number(b.lat);
+    const px = pLng * cosLat;
+    const py = pLat;
+
+    const dx = bx - ax;
+    const dy = by - ay;
+    const lenSq = dx * dx + dy * dy;
+    let t = lenSq > 1e-16 ? ((px - ax) * dx + (py - ay) * dy) / lenSq : 0;
+    t = Math.max(0, Math.min(1, t));
+
+    const projX = ax + t * dx;
+    const projY = ay + t * dy;
+    const distSq = Math.pow(px - projX, 2) + Math.pow(py - projY, 2);
+
+    if (distSq < bestDistSq) {
+      bestDistSq = distSq;
+      bestSegIdx = i;
+      bestT = t;
+      bestSnapped = {
+        lat: Number(a.lat) + t * (Number(b.lat) - Number(a.lat)),
+        lng: Number(a.lng) + t * (Number(b.lng) - Number(a.lng)),
+      };
+    }
+  }
+
+  const segLen = cumMeters[bestSegIdx + 1] - cumMeters[bestSegIdx];
+  const traveledMeters = cumMeters[bestSegIdx] + bestT * segLen;
+  const remainingMeters = Math.max(0, totalMeters - traveledMeters);
+  const progressRatio = Math.max(0, Math.min(1, traveledMeters / totalMeters));
+
+  const traveledPath = path
+    .slice(0, bestSegIdx + 1)
+    .map((pt) => ({ lat: Number(pt.lat), lng: Number(pt.lng) }));
+  traveledPath.push(bestSnapped);
+
+  const remainingPath = [bestSnapped].concat(
+    path.slice(bestSegIdx + 1).map((pt) => ({ lat: Number(pt.lat), lng: Number(pt.lng) }))
+  );
+
+  return {
+    snappedPoint: bestSnapped,
+    segmentIndex: bestSegIdx,
+    progressRatio,
+    traveledMeters,
+    remainingMeters,
+    totalMeters,
+    traveledPath,
+    remainingPath,
+  };
+}
+
+export function formatEtaCountdown(seconds) {
+  const s = Math.max(0, Math.round(Number(seconds) || 0));
+  if (s <= 0) return 'Arriving';
+  if (s < 60) return `${s}s`;
+  const mins = Math.floor(s / 60);
+  const remSec = s % 60;
+  if (mins >= 60) {
+    const hrs = Math.floor(mins / 60);
+    const remMins = mins % 60;
+    return `${hrs}h ${remMins}m`;
+  }
+  if (mins < 10) {
+    return `${mins}m ${String(remSec).padStart(2, '0')}s`;
+  }
+  return `${mins} min`;
+}
+
+export function formatDistance(meters) {
+  const m = Math.max(0, Math.round(Number(meters) || 0));
+  if (m < 1000) return `${m} m`;
+  return `${(m / 1000).toFixed(1)} km`;
+}
+
 export function computeBearing(from, to) {
   if (!from || !to) return 0;
   const lat1 = (Number(from.lat) * Math.PI) / 180;
@@ -113,7 +236,7 @@ export function createPinElement(label, variant = 'pickup') {
   return el;
 }
 
-export function createDriverMarkerElement({ label = 'DRIVER', heading = 0, live = false } = {}) {
+export function createDriverMarkerElement({ label = 'DRIVER', etaText = '', heading = 0, live = false } = {}) {
   const wrap = document.createElement('div');
   wrap.className = 'tx-live-driver-pin';
   wrap.style.cssText = [
@@ -129,22 +252,65 @@ export function createDriverMarkerElement({ label = 'DRIVER', heading = 0, live 
   tag.style.cssText = [
     'background:#101114',
     'color:#C6FF00',
-    'border:1px solid rgba(198,255,0,0.55)',
-    'padding:2px 8px',
-    'border-radius:6px',
+    'border:1px solid rgba(198,255,0,0.65)',
+    'padding:3px 8px',
+    'border-radius:7px',
     'font-family:"JetBrains Mono","Plus Jakarta Sans",monospace',
     'font-size:10.5px',
     'font-weight:700',
     'letter-spacing:0.04em',
-    'margin-bottom:4px',
-    'box-shadow:0 4px 12px rgba(0,0,0,0.4)',
+    'margin-bottom:5px',
+    'box-shadow:0 4px 14px rgba(0,0,0,0.5)',
     'white-space:nowrap',
+    'display:inline-flex',
+    'align-items:center',
+    'gap:6px',
   ].join(';');
-  tag.textContent = live ? `● ${label}` : label;
+
+  const nameSpan = document.createElement('span');
+  nameSpan.textContent = live ? `● ${label}` : label;
+
+  const etaSpan = document.createElement('span');
+  etaSpan.style.cssText = [
+    'background:#20C997',
+    'color:#0B0D11',
+    'padding:1px 5px',
+    'border-radius:4px',
+    'font-weight:800',
+    'font-size:10px',
+    etaText ? 'display:inline-block' : 'display:none',
+  ].join(';');
+  etaSpan.textContent = etaText;
+
+  tag.appendChild(nameSpan);
+  tag.appendChild(etaSpan);
+
+  const puckWrap = document.createElement('div');
+  puckWrap.style.cssText = 'position:relative;width:36px;height:36px;display:flex;align-items:center;justify-content:center;';
+
+  const pulseRing = document.createElement('div');
+  pulseRing.style.cssText = [
+    'position:absolute',
+    'inset:-4px',
+    'border-radius:50%',
+    'background:rgba(32,201,151,0.38)',
+    'pointer-events:none',
+  ].join(';');
+  if (typeof pulseRing.animate === 'function') {
+    pulseRing.animate(
+      [
+        { transform: 'scale(0.85)', opacity: 0.75 },
+        { transform: 'scale(1.65)', opacity: 0 },
+      ],
+      { duration: 1600, iterations: Infinity, easing: 'ease-out' }
+    );
+  }
 
   const puck = document.createElement('div');
   puck.className = 'tx-driver-puck';
   puck.style.cssText = [
+    'position:relative',
+    'z-index:2',
     'width:34px',
     'height:34px',
     'border-radius:50%',
@@ -153,7 +319,7 @@ export function createDriverMarkerElement({ label = 'DRIVER', heading = 0, live 
     'display:flex',
     'align-items:center',
     'justify-content:center',
-    'box-shadow:0 0 0 4px rgba(32,201,151,0.28), 0 8px 18px rgba(0,0,0,0.45)',
+    'box-shadow:0 8px 18px rgba(0,0,0,0.45)',
     `transform:rotate(${Math.round(Number(heading) || 0)}deg)`,
     'transition:transform 260ms ease',
   ].join(';');
@@ -168,29 +334,36 @@ export function createDriverMarkerElement({ label = 'DRIVER', heading = 0, live 
   svg.appendChild(path);
   puck.appendChild(svg);
 
+  puckWrap.appendChild(pulseRing);
+  puckWrap.appendChild(puck);
+
   wrap.appendChild(tag);
-  wrap.appendChild(puck);
+  wrap.appendChild(puckWrap);
   wrap._puckEl = puck;
-  wrap._tagEl = tag;
+  wrap._tagEl = nameSpan;
+  wrap._etaEl = etaSpan;
   return wrap;
 }
 
-export function createFleetMarkerElement({ category = 'CAB', plateNumber = '', status = 'Available' } = {}) {
-  const el = document.createElement('div');
+export function createFleetMarkerElement({ category = 'CAB', plateNumber = '', status = 'Available', etaText = '' } = {}) {
+  const wrap = document.createElement('div');
+  wrap.style.cssText = 'position:relative;display:inline-flex;align-items:center;cursor:pointer;';
+
   const normalized = String(status || 'Available');
+  const isBusy = normalized === 'Busy';
   const bg =
     normalized === 'Available'
       ? '#C6FF00'
-      : normalized === 'Busy'
+      : isBusy
         ? '#F59E0B'
         : '#4B5563';
   const fg = normalized === 'Off-duty' || normalized === 'Invisible' ? '#F8FAFC' : '#101114';
-  const border = normalized === 'Busy' ? '2px solid #101114' : '2px solid #101114';
 
+  const el = document.createElement('div');
   el.style.cssText = [
     `background:${bg}`,
     `color:${fg}`,
-    `border:${border}`,
+    'border:2px solid #101114',
     'padding:4px 9px',
     'border-radius:8px',
     'font-family:"Plus Jakarta Sans",sans-serif',
@@ -199,10 +372,11 @@ export function createFleetMarkerElement({ category = 'CAB', plateNumber = '', s
     'letter-spacing:0.02em',
     'box-shadow:0 6px 16px rgba(0,0,0,0.42)',
     'white-space:nowrap',
-    'cursor:pointer',
     'display:inline-flex',
     'align-items:center',
     'gap:5px',
+    'position:relative',
+    'z-index:2',
   ].join(';');
 
   const dot = document.createElement('span');
@@ -210,16 +384,24 @@ export function createFleetMarkerElement({ category = 'CAB', plateNumber = '', s
     'width:7px',
     'height:7px',
     'border-radius:50%',
-    `background:${normalized === 'Available' ? '#0F766E' : normalized === 'Busy' ? '#7C2D12' : '#CBD5E1'}`,
+    `background:${normalized === 'Available' ? '#0F766E' : isBusy ? '#7C2D12' : '#CBD5E1'}`,
     'display:inline-block',
   ].join(';');
+  if (isBusy && typeof dot.animate === 'function') {
+    dot.animate(
+      [{ opacity: 1 }, { opacity: 0.3 }, { opacity: 1 }],
+      { duration: 1100, iterations: Infinity }
+    );
+  }
 
   const text = document.createElement('span');
-  text.textContent = plateNumber ? `${category} · ${plateNumber}` : category;
+  const baseLabel = plateNumber ? `${category} · ${plateNumber}` : category;
+  text.textContent = etaText ? `${baseLabel} · ${etaText}` : baseLabel;
 
   el.appendChild(dot);
   el.appendChild(text);
-  return el;
+  wrap.appendChild(el);
+  return wrap;
 }
 
 export function createInfoWindowNode({ title = '', subtitle = '', badge = '', badgeColor = '#20C997', rows = [] } = {}) {

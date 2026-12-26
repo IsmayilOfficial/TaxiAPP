@@ -6,14 +6,14 @@
     <div v-if="!mapFailed" class="tx-map-hud">
       <div v-if="driverLocation" class="tx-hud-chip">
         <span class="tx-live-pulse" :class="{ 'is-live': liveTelemetry }"></span>
-        <span>{{ liveTelemetry ? 'LIVE GPS' : 'LAST TELEMETRY' }}</span>
+        <span>{{ liveTelemetry ? 'LIVE GPS' : 'ACTIVE DRIVER' }}</span>
         <span v-if="driverUpdatedLabel" class="tx-mono tx-hud-muted">· {{ driverUpdatedLabel }}</span>
         <span v-if="driverSpeedKmh !== null" class="tx-mono tx-hud-muted">· {{ driverSpeedKmh }} km/h</span>
       </div>
       <div v-else-if="mode === 'fleet'" class="tx-hud-chip">
         <span class="tx-live-pulse is-live"></span>
         <span>FLEET RADAR</span>
-        <span class="tx-mono tx-hud-muted">· {{ fleetCounts.available }} avail / {{ fleetCounts.busy }} busy</span>
+        <span class="tx-mono tx-hud-muted">· {{ fleetCounts.available }} avail / {{ fleetCounts.busy }} active</span>
       </div>
       <div v-if="hasRouteEndpoints" class="tx-hud-chip tx-hud-chip--subtle">
         <span>{{ encodedPolyline ? 'Google Routes' : 'Direct Estimate' }}</span>
@@ -31,7 +31,7 @@
           :class="{ 'is-active': fleetFilter === f }"
           @click="setFleetFilter(f)"
         >
-          {{ f === 'all' ? 'All' : f }}
+          {{ f === 'all' ? 'All' : f === 'Busy' ? 'Active' : f }}
         </button>
       </div>
 
@@ -69,6 +69,29 @@
       </button>
     </div>
 
+    <!-- Live ETA Countdown & Animated Route Progress Strip -->
+    <div v-if="!mapFailed && showEtaBanner" class="tx-eta-bar">
+      <div class="tx-eta-top">
+        <div class="tx-eta-phase">
+          <span class="tx-eta-dot" :class="{ 'is-pickup': isPickupApproach }"></span>
+          <span>{{ etaStageLabel }}</span>
+        </div>
+        <div class="tx-eta-metrics">
+          <span class="tx-eta-countdown tx-mono">{{ etaFormatted }}</span>
+          <span class="tx-eta-sep">·</span>
+          <span class="tx-mono tx-eta-dist">{{ remainingDistanceLabel }}</span>
+          <span v-if="showProgressPercent" class="tx-mono tx-eta-pct">{{ progressPercent }}%</span>
+        </div>
+      </div>
+      <div class="tx-progress-track">
+        <div
+          class="tx-progress-fill"
+          :class="{ 'is-pickup': isPickupApproach }"
+          :style="{ width: `${progressPercent}%` }"
+        ></div>
+      </div>
+    </div>
+
     <!-- Fallback when Maps key/quota unavailable -->
     <div v-if="mapFailed" class="tx-map-fallback">
       <i class="material-icons" style="font-size: 32px; color: var(--tx-accent);">map</i>
@@ -82,11 +105,12 @@
       </div>
       <div v-if="driverLocation" class="tx-mono" style="font-size: 12px; margin-top: 6px; color: var(--tx-accent);">
         Driver: {{ Number(driverLocation.lat).toFixed(4) }}, {{ Number(driverLocation.lng).toFixed(4) }}
+        <span v-if="showEtaBanner"> · ETA {{ etaFormatted }}</span>
       </div>
     </div>
 
     <!-- Bottom-left Legend -->
-    <div v-if="showLegend && !mapFailed" class="tx-map-legend">
+    <div v-if="showLegend && !mapFailed" class="tx-map-legend" :class="{ 'has-eta': showEtaBanner }">
       <span v-if="hasRouteEndpoints" class="tx-legend-item">
         <span class="tx-dot tx-dot--pickup"></span> Pickup
       </span>
@@ -94,13 +118,16 @@
         <span class="tx-dot tx-dot--dest"></span> Destination
       </span>
       <span v-if="driverLocation" class="tx-legend-item">
-        <span class="tx-dot tx-dot--driver"></span> Assigned Driver
+        <span class="tx-dot tx-dot--driver"></span> Active Driver
+      </span>
+      <span v-if="traveledActive" class="tx-legend-item">
+        <span class="tx-dot tx-dot--traveled"></span> Completed
       </span>
       <span v-if="(fleetDrivers || []).length > 0" class="tx-legend-item">
         <span class="tx-dot tx-dot--fleet-avail"></span> Available
       </span>
       <span v-if="mode === 'fleet' && fleetCounts.busy > 0" class="tx-legend-item">
-        <span class="tx-dot tx-dot--fleet-busy"></span> On Trip
+        <span class="tx-dot tx-dot--fleet-busy"></span> Active Trip
       </span>
     </div>
   </div>
@@ -109,12 +136,17 @@
 <script>
 import {
   computeBearing,
+  computePolylineDistanceMeters,
   createDriverMarkerElement,
   createFleetMarkerElement,
   createInfoWindowNode,
   createPinElement,
   decodePolyline,
+  distanceMeters,
+  formatDistance,
+  formatEtaCountdown,
   loadGoogleMaps,
+  projectPointOnPolyline,
 } from '../services/maps';
 
 function isValidCoord(pt) {
@@ -125,6 +157,8 @@ function isValidCoord(pt) {
     !(Number(pt.lat) === 0 && Number(pt.lng) === 0)
   );
 }
+
+const DEFAULT_URBAN_SPEED_MPS = 8.5; // ~30.6 km/h fallback when GPS speed unavailable
 
 export default {
   name: 'InteractiveRouteMap',
@@ -153,9 +187,25 @@ export default {
       type: Array,
       default: () => [],
     },
+    activeBookings: {
+      type: Array,
+      default: () => [],
+    },
     encodedPolyline: {
       type: String,
       default: '',
+    },
+    tripStatus: {
+      type: String,
+      default: '',
+    },
+    estimatedDurationSeconds: {
+      type: Number,
+      default: 0,
+    },
+    estimatedDistanceMeters: {
+      type: Number,
+      default: 0,
     },
     draggable: {
       type: Boolean,
@@ -194,6 +244,10 @@ export default {
       driverMarkerDom: null,
       fleetMarkers: [],
       polyline: null,
+      traveledPolyline: null,
+      approachPolyline: null,
+      flowAnimTimer: null,
+      flowOffsetPct: 0,
       mapFailed: false,
       followDriver: this.defaultFollowDriver,
       showTraffic: false,
@@ -205,11 +259,64 @@ export default {
       animFrameId: null,
       nowTick: Date.now(),
       clockTimer: null,
+      etaBaseSeconds: 0,
+      etaSyncedAtMs: Date.now(),
+      remainingMeters: 0,
+      progressRatio: 0,
     };
   },
   computed: {
     hasRouteEndpoints() {
       return isValidCoord(this.pickup) && isValidCoord(this.destination);
+    },
+    isPickupApproach() {
+      return ['REQUESTED', 'MATCHING', 'ACCEPTED', 'DRIVER_ARRIVING'].includes(this.tripStatus);
+    },
+    isDriverArrived() {
+      return this.tripStatus === 'DRIVER_ARRIVED';
+    },
+    isCompleted() {
+      return this.tripStatus === 'COMPLETED';
+    },
+    traveledActive() {
+      return Boolean(
+        this.hasRouteEndpoints &&
+          isValidCoord(this.driverLocation) &&
+          !this.isPickupApproach &&
+          !this.isDriverArrived &&
+          this.progressRatio > 0.01
+      );
+    },
+    showEtaBanner() {
+      if (!this.hasRouteEndpoints || !isValidCoord(this.driverLocation)) return false;
+      return !this.isCompleted && !['CANCELLED', 'REJECTED'].includes(this.tripStatus);
+    },
+    etaRemainingSeconds() {
+      if (this.isDriverArrived || this.isCompleted) return 0;
+      const elapsed = Math.max(0, Math.floor((this.nowTick - this.etaSyncedAtMs) / 1000));
+      return Math.max(0, Math.round(this.etaBaseSeconds - elapsed));
+    },
+    etaFormatted() {
+      if (this.isDriverArrived) return 'ARRIVED';
+      if (this.isCompleted) return 'DONE';
+      return formatEtaCountdown(this.etaRemainingSeconds);
+    },
+    remainingDistanceLabel() {
+      if (this.isDriverArrived) return 'At pickup';
+      return `${formatDistance(this.remainingMeters)} left`;
+    },
+    progressPercent() {
+      if (this.isCompleted) return 100;
+      if (this.isDriverArrived) return 100;
+      return Math.max(2, Math.min(100, Math.round(this.progressRatio * 100)));
+    },
+    showProgressPercent() {
+      return !this.isPickupApproach || this.progressRatio > 0;
+    },
+    etaStageLabel() {
+      if (this.isDriverArrived) return 'Chauffeur at Pickup';
+      if (this.isPickupApproach) return 'Driver ETA to Pickup';
+      return 'Trip Progress to Destination';
     },
     fleetCounts() {
       const list = (this.fleetDrivers || []).filter((d) => d && d.latitude && d.longitude);
@@ -272,20 +379,37 @@ export default {
         this.syncFleetMarkers();
       },
     },
+    activeBookings: {
+      deep: true,
+      handler() {
+        this.syncFleetMarkers();
+      },
+    },
     encodedPolyline() {
-      this.syncPolyline();
+      this.syncRouteProgress();
+    },
+    tripStatus() {
+      this.syncRouteProgress();
+    },
+    estimatedDurationSeconds() {
+      this.recomputeEtaMetrics();
     },
   },
   async mounted() {
     this.clockTimer = setInterval(() => {
       this.nowTick = Date.now();
-    }, 5000);
+      this.refreshDriverBadge();
+    }, 1000);
     await this.initMap();
   },
   beforeDestroy() {
     if (this.clockTimer) {
       clearInterval(this.clockTimer);
       this.clockTimer = null;
+    }
+    if (this.flowAnimTimer) {
+      clearInterval(this.flowAnimTimer);
+      this.flowAnimTimer = null;
     }
     if (this.animFrameId) {
       cancelAnimationFrame(this.animFrameId);
@@ -320,7 +444,6 @@ export default {
         this.infoWindow = new InfoWindow();
         this.trafficLayer = new TrafficLayer();
 
-        // Pause auto-follow if the user manually pans the map
         this.map.addListener('dragstart', () => {
           if (this.followDriver) {
             this.followDriver = false;
@@ -330,12 +453,27 @@ export default {
         this.syncRouteEndpoints();
         this.syncDriverMarker();
         this.syncFleetMarkers();
-        this.syncPolyline();
+        this.syncRouteProgress();
         this.fitAllMarkers();
+        this.startFlowAnimation();
       } catch (err) {
         console.warn('Map initialization fallback:', err);
         this.mapFailed = true;
       }
+    },
+    startFlowAnimation() {
+      if (this.flowAnimTimer) clearInterval(this.flowAnimTimer);
+      this.flowAnimTimer = setInterval(() => {
+        if (!this.map) return;
+        const targetLine = this.isPickupApproach ? this.approachPolyline : this.polyline;
+        if (!targetLine || this.isCompleted) return;
+        this.flowOffsetPct = (this.flowOffsetPct + 2) % 100;
+        const icons = targetLine.get('icons');
+        if (icons && icons[0]) {
+          icons[0].offset = `${this.flowOffsetPct}%`;
+          targetLine.set('icons', icons);
+        }
+      }, 90);
     },
     getInitialCenter() {
       if (isValidCoord(this.pickup)) {
@@ -350,6 +488,20 @@ export default {
       }
       return { lat: 58.3801, lng: 26.7221 };
     },
+    clearRouteLines() {
+      if (this.polyline) {
+        this.polyline.setMap(null);
+        this.polyline = null;
+      }
+      if (this.traveledPolyline) {
+        this.traveledPolyline.setMap(null);
+        this.traveledPolyline = null;
+      }
+      if (this.approachPolyline) {
+        this.approachPolyline.setMap(null);
+        this.approachPolyline = null;
+      }
+    },
     clearMarkers() {
       if (this.infoWindow) this.infoWindow.close();
       if (this.trafficLayer) this.trafficLayer.setMap(null);
@@ -360,16 +512,83 @@ export default {
         m.map = null;
       }
       this.fleetMarkers = [];
-      if (this.polyline) {
-        this.polyline.setMap(null);
-        this.polyline = null;
-      }
+      this.clearRouteLines();
     },
     openInfoWindow(marker, opts) {
       if (!this.map || !this.infoWindow) return;
       this.infoWindow.close();
       this.infoWindow.setContent(createInfoWindowNode(opts));
       this.infoWindow.open(this.map, marker);
+    },
+    getBaseRoutePath() {
+      if (!this.hasRouteEndpoints) return [];
+      const decoded = this.encodedPolyline ? decodePolyline(this.encodedPolyline) : [];
+      if (decoded.length > 1) return decoded;
+      return [
+        { lat: Number(this.pickup.lat), lng: Number(this.pickup.lng) },
+        { lat: Number(this.destination.lat), lng: Number(this.destination.lng) },
+      ];
+    },
+    recomputeEtaMetrics(posOverride = null) {
+      if (!this.hasRouteEndpoints) return;
+      const fullPath = this.getBaseRoutePath();
+      const totalPathMeters =
+        Number(this.estimatedDistanceMeters) > 0
+          ? Number(this.estimatedDistanceMeters)
+          : computePolylineDistanceMeters(fullPath);
+
+      const drv = posOverride || this.currentDriverPos || this.driverLocation;
+      if (!isValidCoord(drv)) {
+        this.remainingMeters = totalPathMeters;
+        this.progressRatio = 0;
+        this.etaBaseSeconds = Number(this.estimatedDurationSeconds) || Math.round(totalPathMeters / DEFAULT_URBAN_SPEED_MPS);
+        this.etaSyncedAtMs = Date.now();
+        return;
+      }
+
+      const driverPt = { lat: Number(drv.lat), lng: Number(drv.lng) };
+      const gpsSpeed = Number(this.driverLocation && this.driverLocation.speed);
+      const speedMps = Number.isFinite(gpsSpeed) && gpsSpeed > 2.2 ? gpsSpeed : DEFAULT_URBAN_SPEED_MPS;
+
+      if (this.isDriverArrived) {
+        this.remainingMeters = 0;
+        this.progressRatio = 1;
+        this.etaBaseSeconds = 0;
+        this.etaSyncedAtMs = Date.now();
+        return;
+      }
+
+      if (this.isCompleted) {
+        this.remainingMeters = 0;
+        this.progressRatio = 1;
+        this.etaBaseSeconds = 0;
+        this.etaSyncedAtMs = Date.now();
+        return;
+      }
+
+      if (this.isPickupApproach) {
+        const pickupPt = { lat: Number(this.pickup.lat), lng: Number(this.pickup.lng) };
+        const distToPickup = distanceMeters(driverPt, pickupPt);
+        this.remainingMeters = distToPickup;
+        // Show approach progress across a 2.5km radius window
+        this.progressRatio = Math.max(0.08, Math.min(0.98, 1 - distToPickup / Math.max(2500, distToPickup * 1.15)));
+        this.etaBaseSeconds = Math.max(15, Math.round(distToPickup / speedMps));
+        this.etaSyncedAtMs = Date.now();
+        return;
+      }
+
+      const proj = projectPointOnPolyline(driverPt, fullPath);
+      if (!proj) return;
+
+      this.remainingMeters = proj.remainingMeters;
+      this.progressRatio = proj.progressRatio;
+
+      if (Number(this.estimatedDurationSeconds) > 0 && !(Number.isFinite(gpsSpeed) && gpsSpeed > 2.2)) {
+        this.etaBaseSeconds = Math.max(15, Math.round(Number(this.estimatedDurationSeconds) * (1 - proj.progressRatio)));
+      } else {
+        this.etaBaseSeconds = Math.max(15, Math.round(proj.remainingMeters / speedMps));
+      }
+      this.etaSyncedAtMs = Date.now();
     },
     syncRouteEndpoints() {
       if (!this.map || !this.mapsContext) return;
@@ -384,10 +603,7 @@ export default {
           this.destMarker.map = null;
           this.destMarker = null;
         }
-        if (this.polyline) {
-          this.polyline.setMap(null);
-          this.polyline = null;
-        }
+        this.clearRouteLines();
         this.lastRouteKey = '';
         return;
       }
@@ -410,6 +626,10 @@ export default {
             badgeColor: '#C6FF00',
             rows: [
               { label: 'Coordinates', value: `${pPos.lat.toFixed(5)}, ${pPos.lng.toFixed(5)}` },
+              {
+                label: 'Driver ETA',
+                value: this.isPickupApproach ? this.etaFormatted : '',
+              },
             ],
           });
         });
@@ -442,6 +662,10 @@ export default {
             badgeColor: '#E2E8F0',
             rows: [
               { label: 'Coordinates', value: `${dPos.lat.toFixed(5)}, ${dPos.lng.toFixed(5)}` },
+              {
+                label: 'Arrival ETA',
+                value: !this.isPickupApproach && this.showEtaBanner ? this.etaFormatted : '',
+              },
             ],
           });
         });
@@ -466,7 +690,7 @@ export default {
           this.fitAllMarkers();
         }
       }
-      this.syncPolyline();
+      this.syncRouteProgress();
     },
     refreshDriverBadge() {
       if (!this.driverMarkerDom) return;
@@ -476,6 +700,14 @@ export default {
         'DRIVER';
       if (this.driverMarkerDom._tagEl) {
         this.driverMarkerDom._tagEl.textContent = this.liveTelemetry ? `● ${label}` : label;
+      }
+      if (this.driverMarkerDom._etaEl) {
+        if (this.showEtaBanner) {
+          this.driverMarkerDom._etaEl.style.display = 'inline-block';
+          this.driverMarkerDom._etaEl.textContent = this.etaFormatted;
+        } else {
+          this.driverMarkerDom._etaEl.style.display = 'none';
+        }
       }
       if (this.driverMarkerDom._puckEl) {
         this.driverMarkerDom._puckEl.style.transform = `rotate(${Math.round(this.currentDriverHeading)}deg)`;
@@ -496,6 +728,7 @@ export default {
           this.driverMarkerDom = null;
         }
         this.currentDriverPos = null;
+        this.syncRouteProgress();
         return;
       }
 
@@ -520,29 +753,33 @@ export default {
           (this.driverInfo && this.driverInfo.vehicle && this.driverInfo.vehicle.plateNumber) ||
           (this.driverInfo && this.driverInfo.fullName && this.driverInfo.fullName.split(' ')[0]) ||
           'DRIVER';
+        this.currentDriverPos = { ...targetPos };
+        this.recomputeEtaMetrics(targetPos);
+
         this.driverMarkerDom = createDriverMarkerElement({
           label,
+          etaText: this.showEtaBanner ? this.etaFormatted : '',
           heading: this.currentDriverHeading,
           live: this.liveTelemetry,
         });
-        this.currentDriverPos = { ...targetPos };
         this.driverMarker = new AdvancedMarkerElement({
           map: this.map,
           position: targetPos,
           content: this.driverMarkerDom,
-          title: (this.driverInfo && this.driverInfo.fullName) || 'Assigned Driver',
-          zIndex: 40,
+          title: (this.driverInfo && this.driverInfo.fullName) || 'Active Driver',
+          zIndex: 50,
         });
         this.driverMarker.addListener('click', () => {
           const info = this.driverInfo || {};
           const veh = info.vehicle || {};
           this.openInfoWindow(this.driverMarker, {
-            title: info.fullName || 'Assigned Driver',
+            title: info.fullName || 'Active Driver',
             subtitle: veh.make ? `${veh.color || ''} ${veh.make} ${veh.model || ''}`.trim() : 'Active Dispatch Vehicle',
-            badge: this.liveTelemetry ? 'LIVE GPS' : info.availabilityStatus || 'ACTIVE',
+            badge: this.showEtaBanner ? `ETA ${this.etaFormatted}` : info.availabilityStatus || 'ACTIVE',
             badgeColor: '#20C997',
             rows: [
               { label: 'Plate', value: veh.plateNumber || '' },
+              { label: 'Remaining', value: this.showEtaBanner ? this.remainingDistanceLabel : '' },
               { label: 'Rating', value: info.averageRating ? `${Number(info.averageRating).toFixed(2)} ★` : '' },
               { label: 'Speed', value: this.driverSpeedKmh !== null ? `${this.driverSpeedKmh} km/h` : '' },
               { label: 'Updated', value: this.driverUpdatedLabel || 'Active' },
@@ -550,27 +787,29 @@ export default {
             ],
           });
         });
+        this.syncRouteProgress(targetPos);
         if (this.followDriver) {
           this.map.panTo(targetPos);
         }
         return;
       }
 
+      this.recomputeEtaMetrics(targetPos);
       this.refreshDriverBadge();
 
-      // Smoothly interpolate driver position over 650ms
       const startPos = this.currentDriverPos ? { ...this.currentDriverPos } : { ...targetPos };
       const distSq = Math.pow(targetPos.lat - startPos.lat, 2) + Math.pow(targetPos.lng - startPos.lng, 2);
       if (distSq < 1e-12) {
         this.currentDriverPos = { ...targetPos };
         this.driverMarker.position = targetPos;
+        this.syncRouteProgress(targetPos);
         return;
       }
 
       if (this.animFrameId) {
         cancelAnimationFrame(this.animFrameId);
       }
-      const durationMs = 650;
+      const durationMs = 700;
       const startTime = performance.now();
 
       const step = (now) => {
@@ -584,6 +823,7 @@ export default {
         if (this.driverMarker) {
           this.driverMarker.position = pos;
         }
+        this.syncRouteProgress(pos, t < 1);
         if (t < 1) {
           this.animFrameId = requestAnimationFrame(step);
         } else {
@@ -608,6 +848,13 @@ export default {
       const isFleetMode = this.mode === 'fleet';
       const maxPins = isFleetMode ? 40 : 12;
 
+      const bookingByDriver = new Map();
+      for (const b of this.activeBookings || []) {
+        if (b && b.driverId) {
+          bookingByDriver.set(Number(b.driverId), b);
+        }
+      }
+
       const filtered = (this.fleetDrivers || [])
         .filter((d) => {
           if (!d || !Number.isFinite(Number(d.latitude)) || !Number.isFinite(Number(d.longitude))) {
@@ -628,6 +875,20 @@ export default {
         const st = d.status || d.availabilityStatus || 'Available';
         const pos = { lat: Number(d.latitude), lng: Number(d.longitude) };
         const veh = d.vehicle || {};
+        const drvId = Number(d.driverId || d.driver_id || d.id);
+        const linkedBooking = bookingByDriver.get(drvId);
+
+        let fleetEtaText = '';
+        if (linkedBooking) {
+          const targetPt =
+            ['ACCEPTED', 'DRIVER_ARRIVING'].includes(linkedBooking.status)
+              ? { lat: Number(linkedBooking.pickupLat), lng: Number(linkedBooking.pickupLng) }
+              : { lat: Number(linkedBooking.destinationLat), lng: Number(linkedBooking.destinationLng) };
+          const remM = distanceMeters(pos, targetPt);
+          const etaSec = Math.max(20, Math.round(remM / DEFAULT_URBAN_SPEED_MPS));
+          fleetEtaText = linkedBooking.status === 'DRIVER_ARRIVED' ? 'ARRIVED' : formatEtaCountdown(etaSec);
+        }
+
         const marker = new AdvancedMarkerElement({
           map: this.map,
           position: pos,
@@ -635,8 +896,10 @@ export default {
             category: veh.category || 'CAB',
             plateNumber: isFleetMode ? veh.plateNumber || '' : '',
             status: st,
+            etaText: fleetEtaText,
           }),
           title: `${d.driver_name || d.fullName || 'Driver'} (${st})`,
+          zIndex: st === 'Busy' ? 30 : 15,
         });
 
         marker.addListener('click', () => {
@@ -644,11 +907,12 @@ export default {
           this.openInfoWindow(marker, {
             title: d.driver_name || d.fullName || 'Driver',
             subtitle: veh.make ? `${veh.color || ''} ${veh.make} ${veh.model || ''}`.trim() : 'Verified Fleet Unit',
-            badge: st,
+            badge: fleetEtaText ? `${st} · ${fleetEtaText}` : st,
             badgeColor: st === 'Available' ? '#C6FF00' : st === 'Busy' ? '#F59E0B' : '#94A3B8',
             rows: [
               { label: 'Tier', value: veh.category || 'Economy' },
               { label: 'Plate', value: veh.plateNumber || '' },
+              { label: 'Active Trip', value: linkedBooking ? `${linkedBooking.bookingCode} (${linkedBooking.status})` : '' },
               { label: 'Rating', value: d.averageRating || d.average_rating ? `${Number(d.averageRating || d.average_rating).toFixed(2)} ★` : '' },
               { label: 'Rides', value: d.totalRides !== undefined ? String(d.totalRides) : '' },
               { label: 'Coords', value: `${pos.lat.toFixed(4)}, ${pos.lng.toFixed(4)}` },
@@ -664,32 +928,131 @@ export default {
         this.fitAllMarkers();
       }
     },
-    syncPolyline() {
+    syncRouteProgress(posOverride = null, skipEtaRecalc = false) {
       if (!this.map || !this.mapsContext) return;
       const { google } = this.mapsContext;
-      if (this.polyline) {
+
+      if (!this.hasRouteEndpoints) {
+        this.clearRouteLines();
+        return;
+      }
+
+      if (!skipEtaRecalc) {
+        this.recomputeEtaMetrics(posOverride);
+      }
+
+      const fullPath = this.getBaseRoutePath();
+      const drv = posOverride || this.currentDriverPos || this.driverLocation;
+      const hasDrv = isValidCoord(drv);
+
+      const arrowIcon = {
+        icon: {
+          path: google.maps.SymbolPath.FORWARD_CLOSED_ARROW,
+          scale: 2.8,
+          strokeColor: '#101114',
+          strokeWeight: 1.5,
+          fillColor: '#C6FF00',
+          fillOpacity: 1,
+        },
+        offset: `${this.flowOffsetPct}%`,
+        repeat: '110px',
+      };
+
+      const approachIcon = {
+        icon: {
+          path: google.maps.SymbolPath.FORWARD_CLOSED_ARROW,
+          scale: 2.6,
+          strokeColor: '#101114',
+          strokeWeight: 1.5,
+          fillColor: '#20C997',
+          fillOpacity: 1,
+        },
+        offset: `${this.flowOffsetPct}%`,
+        repeat: '90px',
+      };
+
+      let traveledPath = [];
+      let remainingPath = fullPath;
+
+      if (hasDrv && !this.isPickupApproach && !this.isDriverArrived && !this.isCompleted) {
+        const proj = projectPointOnPolyline({ lat: Number(drv.lat), lng: Number(drv.lng) }, fullPath);
+        if (proj && proj.traveledPath.length > 1 && proj.progressRatio > 0.01) {
+          traveledPath = proj.traveledPath;
+          remainingPath = proj.remainingPath;
+        }
+      } else if (this.isCompleted) {
+        traveledPath = fullPath;
+        remainingPath = [];
+      }
+
+      // 1. Traveled / completed segment
+      if (traveledPath.length > 1) {
+        if (!this.traveledPolyline) {
+          this.traveledPolyline = new google.maps.Polyline({
+            path: traveledPath,
+            geodesic: true,
+            strokeColor: '#64748B',
+            strokeOpacity: 0.6,
+            strokeWeight: 4,
+            map: this.map,
+          });
+        } else {
+          this.traveledPolyline.setPath(traveledPath);
+        }
+      } else if (this.traveledPolyline) {
+        this.traveledPolyline.setMap(null);
+        this.traveledPolyline = null;
+      }
+
+      // 2. Remaining active route polyline (with animated directional flow arrows)
+      if (remainingPath.length > 1) {
+        const showArrows = hasDrv && !this.isPickupApproach && !this.isCompleted;
+        if (!this.polyline) {
+          this.polyline = new google.maps.Polyline({
+            path: remainingPath,
+            geodesic: true,
+            strokeColor: '#C6FF00',
+            strokeOpacity: this.encodedPolyline ? 0.95 : 0.7,
+            strokeWeight: this.encodedPolyline ? 5 : 4,
+            icons: showArrows ? [arrowIcon] : [],
+            map: this.map,
+          });
+        } else {
+          this.polyline.setPath(remainingPath);
+          this.polyline.setOptions({
+            strokeOpacity: this.encodedPolyline ? 0.95 : 0.7,
+            strokeWeight: this.encodedPolyline ? 5 : 4,
+            icons: showArrows ? [arrowIcon] : [],
+          });
+        }
+      } else if (this.polyline) {
         this.polyline.setMap(null);
         this.polyline = null;
       }
-      if (!this.hasRouteEndpoints) return;
 
-      const decoded = this.encodedPolyline ? decodePolyline(this.encodedPolyline) : [];
-      const path =
-        decoded.length > 1
-          ? decoded
-          : [
-              { lat: Number(this.pickup.lat), lng: Number(this.pickup.lng) },
-              { lat: Number(this.destination.lat), lng: Number(this.destination.lng) },
-            ];
-
-      this.polyline = new google.maps.Polyline({
-        path,
-        geodesic: true,
-        strokeColor: '#C6FF00',
-        strokeOpacity: decoded.length > 1 ? 0.95 : 0.65,
-        strokeWeight: decoded.length > 1 ? 5 : 3,
-      });
-      this.polyline.setMap(this.map);
+      // 3. Pickup approach animated line (driver -> pickup while en route to rider)
+      if (hasDrv && this.isPickupApproach) {
+        const approachPath = [
+          { lat: Number(drv.lat), lng: Number(drv.lng) },
+          { lat: Number(this.pickup.lat), lng: Number(this.pickup.lng) },
+        ];
+        if (!this.approachPolyline) {
+          this.approachPolyline = new google.maps.Polyline({
+            path: approachPath,
+            geodesic: true,
+            strokeColor: '#20C997',
+            strokeOpacity: 0.92,
+            strokeWeight: 4,
+            icons: [approachIcon],
+            map: this.map,
+          });
+        } else {
+          this.approachPolyline.setPath(approachPath);
+        }
+      } else if (this.approachPolyline) {
+        this.approachPolyline.setMap(null);
+        this.approachPolyline = null;
+      }
     },
     setFleetFilter(filter) {
       this.fleetFilter = filter;
@@ -852,6 +1215,85 @@ export default {
   color: #101114;
   border-color: #C6FF00;
 }
+.tx-eta-bar {
+  position: absolute;
+  left: 14px;
+  right: 60px;
+  bottom: 14px;
+  background: rgba(16, 17, 20, 0.92);
+  color: #F5F5F5;
+  border: 1px solid rgba(198, 255, 0, 0.35);
+  border-radius: 10px;
+  padding: 9px 13px;
+  z-index: 5;
+  backdrop-filter: blur(8px);
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.45);
+}
+.tx-eta-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.tx-eta-phase {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  font-weight: 700;
+}
+.tx-eta-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #C6FF00;
+}
+.tx-eta-dot.is-pickup {
+  background: #20C997;
+}
+.tx-eta-metrics {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+}
+.tx-eta-countdown {
+  color: #C6FF00;
+  font-weight: 800;
+}
+.tx-eta-sep {
+  color: #6B7280;
+}
+.tx-eta-dist {
+  color: #E5E7EB;
+  font-weight: 600;
+}
+.tx-eta-pct {
+  background: rgba(198, 255, 0, 0.16);
+  color: #C6FF00;
+  padding: 1px 6px;
+  border-radius: 5px;
+  font-size: 11px;
+  font-weight: 700;
+}
+.tx-progress-track {
+  margin-top: 7px;
+  height: 5px;
+  width: 100%;
+  border-radius: 99px;
+  background: rgba(255, 255, 255, 0.12);
+  overflow: hidden;
+}
+.tx-progress-fill {
+  height: 100%;
+  border-radius: 99px;
+  background: linear-gradient(90deg, #20C997 0%, #C6FF00 100%);
+  transition: width 350ms ease;
+}
+.tx-progress-fill.is-pickup {
+  background: #20C997;
+}
 .tx-map-fallback {
   position: absolute;
   inset: 0;
@@ -880,6 +1322,9 @@ export default {
   font-weight: 600;
   z-index: 4;
 }
+.tx-map-legend.has-eta {
+  bottom: 72px;
+}
 .tx-legend-item {
   display: inline-flex;
   align-items: center;
@@ -894,6 +1339,7 @@ export default {
 .tx-dot--pickup { background: #C6FF00; }
 .tx-dot--dest { background: #F5F5F5; border: 1px solid #C6FF00; }
 .tx-dot--driver { background: #20C997; }
+.tx-dot--traveled { background: #64748B; }
 .tx-dot--fleet-avail { background: #C6FF00; border-radius: 50%; }
 .tx-dot--fleet-busy { background: #F59E0B; border-radius: 50%; }
 </style>
