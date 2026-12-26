@@ -197,9 +197,16 @@
                     v-if="dash.activeRide.status === 'IN_PROGRESS'"
                     type="button"
                     class="tx-btn tx-btn-primary"
+                    :disabled="completingRideId === dash.activeRide.id"
                     @click="completeActiveRide(dash.activeRide.id)"
                   >
-                    {{ dash.activeRide.paymentMethod === 'cash' ? 'Complete Trip (Cash Due)' : 'Complete &amp; Settle Fare' }}
+                    {{
+                      completingRideId === dash.activeRide.id
+                        ? 'Completing...'
+                        : dash.activeRide.paymentMethod === 'cash'
+                          ? 'Complete Trip & Confirm Cash'
+                          : 'Complete & Settle Fare'
+                    }}
                   </button>
                   <button
                     v-if="['ACCEPTED', 'DRIVER_ARRIVING', 'DRIVER_ARRIVED'].includes(dash.activeRide.status)"
@@ -225,34 +232,34 @@
                 </div>
               </div>
               <p class="tx-muted" style="font-size: 12.5px; margin: 0 0 12px;">
-                Completed cash rides remain pending in the platform ledger until you confirm physical cash was received from the rider.
+                Completed cash rides remain pending in the platform ledger until you attest that physical cash was received from the rider.
               </p>
               <div style="display: flex; flex-direction: column; gap: 10px;">
                 <div v-for="c in dash.pendingCashConfirmations" :key="c.id" class="tx-surface-sub" style="padding: 14px;">
-                  <div style="display: flex; justify-content: space-between; align-items: center; gap: 10px;">
-                    <span class="tx-mono" style="font-weight: 700;">{{ c.bookingCode }} · {{ c.customerName }}</span>
-                    <span class="tx-num" style="font-weight: 700; color: var(--tx-accent);">
-                      €{{ Number(c.finalFare || c.estimatedFare).toFixed(2) }} CASH
+                  <div style="display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap;">
+                    <div>
+                      <span class="tx-mono" style="font-weight: 700;">{{ c.bookingCode }}</span>
+                      <span class="tx-muted" style="margin-left: 6px; font-size: 13px;">{{ c.customerName || 'Rider' }}</span>
+                    </div>
+                    <span class="tx-status-tag tx-status-tag--warning tx-num">
+                      €{{ Number(c.finalFare || c.estimatedFare).toFixed(2) }} CASH DUE
                     </span>
                   </div>
-                  <div class="tx-muted" style="font-size: 12.5px; margin-top: 4px;">
+                  <div class="tx-muted" style="font-size: 12.5px; margin-top: 6px;">
                     {{ c.pickupAddress }} → {{ c.destinationAddress }}
                   </div>
-                  <div style="display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap;">
-                    <input
-                      v-model.trim="cashNotes[c.id]"
-                      type="text"
-                      class="tx-input"
-                      style="flex: 1; min-width: 180px;"
-                      placeholder="Optional cash receipt note..."
-                    />
+                  <div style="display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-top: 10px; flex-wrap: wrap;">
+                    <span class="tx-mono tx-muted" style="font-size: 12px;">
+                      85% Net Share: €{{ (Number(c.finalFare || c.estimatedFare) * 0.85).toFixed(2) }}
+                    </span>
                     <button
                       type="button"
-                      class="tx-btn tx-btn-primary btn-sm"
+                      class="tx-btn tx-btn-primary tx-btn-sm"
                       :disabled="confirmingCashId === c.id"
-                      @click="confirmCashPayment(c)"
+                      @click="openCashConfirmModal(c)"
                     >
-                      {{ confirmingCashId === c.id ? 'Confirming...' : `Confirm €${Number(c.finalFare || c.estimatedFare).toFixed(2)} Collected` }}
+                      <i class="material-icons" style="font-size: 15px;">verified_user</i>
+                      Review &amp; Confirm Cash
                     </button>
                   </div>
                 </div>
@@ -412,6 +419,133 @@
         </div>
       </div>
     </template>
+
+    <!-- Audited Cash-Collection Confirmation Modal -->
+    <div v-if="cashModalBooking" class="tx-modal-backdrop" @click.self="closeCashConfirmModal">
+      <div class="tx-modal" role="dialog" aria-modal="true" aria-labelledby="cash-modal-title">
+        <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 12px;">
+          <div>
+            <div class="tx-kicker" style="color: var(--tx-warning);">AUDITED CASH SETTLEMENT</div>
+            <h2 id="cash-modal-title" style="margin: 4px 0 0; font-size: 22px;">Confirm Cash Collection</h2>
+          </div>
+          <button
+            type="button"
+            class="tx-btn tx-btn-ghost tx-btn-sm"
+            :disabled="confirmingCashId === cashModalBooking.id"
+            aria-label="Close modal"
+            @click="closeCashConfirmModal"
+          >
+            <i class="material-icons" style="font-size: 18px;">close</i>
+          </button>
+        </div>
+
+        <div class="tx-surface-sub" style="padding: 14px; margin-top: 16px;">
+          <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap;">
+            <span class="tx-mono" style="font-weight: 700; color: var(--tx-accent);">
+              {{ cashModalBooking.bookingCode }}
+            </span>
+            <span class="tx-status-tag tx-status-tag--warning">
+              CASH PENDING
+            </span>
+          </div>
+          <div style="font-size: 13.5px; margin-top: 8px;">
+            <strong>Rider:</strong> {{ cashModalBooking.customerName || 'Rider' }}
+            <span v-if="cashModalBooking.customerPhone" class="tx-muted">({{ cashModalBooking.customerPhone }})</span>
+          </div>
+          <div class="tx-muted" style="font-size: 12.5px; margin-top: 4px;">
+            {{ cashModalBooking.pickupAddress }} → {{ cashModalBooking.destinationAddress }}
+          </div>
+        </div>
+
+        <div class="tx-cash-breakdown" style="margin-top: 14px;">
+          <div class="tx-cash-breakdown-item">
+            <span class="tx-label" style="margin-bottom: 4px;">Cash Due (100%)</span>
+            <span class="tx-num" style="font-size: 20px; font-weight: 700; color: var(--tx-accent);">
+              €{{ cashModalAmounts.total.toFixed(2) }}
+            </span>
+          </div>
+          <div class="tx-cash-breakdown-item">
+            <span class="tx-label" style="margin-bottom: 4px;">Platform Fee (15%)</span>
+            <span class="tx-num tx-muted" style="font-size: 17px; font-weight: 700;">
+              -€{{ cashModalAmounts.commission.toFixed(2) }}
+            </span>
+          </div>
+          <div class="tx-cash-breakdown-item">
+            <span class="tx-label" style="margin-bottom: 4px;">Your Net Share (85%)</span>
+            <span class="tx-num" style="font-size: 20px; font-weight: 700; color: var(--tx-success);">
+              €{{ cashModalAmounts.driverShare.toFixed(2) }}
+            </span>
+          </div>
+        </div>
+
+        <div style="margin-top: 16px;">
+          <div style="display: flex; justify-content: space-between; align-items: center;">
+            <label for="cash-receipt-note" class="tx-label" style="margin-bottom: 0;">Receipt Verification Note (Optional)</label>
+            <span class="tx-mono tx-muted" style="font-size: 11px;">{{ cashModalNote.length }}/240</span>
+          </div>
+          <input
+            id="cash-receipt-note"
+            v-model.trim="cashModalNote"
+            type="text"
+            maxlength="240"
+            class="tx-input"
+            style="margin-top: 6px;"
+            placeholder="e.g., Exact cash received at drop-off..."
+          />
+          <div style="display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px;">
+            <button
+              v-for="preset in cashNotePresets"
+              :key="preset"
+              type="button"
+              class="tx-btn tx-btn-ghost tx-btn-sm"
+              @click="applyCashNotePreset(preset)"
+            >
+              {{ preset }}
+            </button>
+          </div>
+        </div>
+
+        <label class="tx-attest-box" :class="{ 'is-checked': cashModalAttested }">
+          <input v-model="cashModalAttested" type="checkbox" class="tx-attest-checkbox" />
+          <span style="font-size: 13px; line-height: 1.45;">
+            I confirm I physically received
+            <strong class="tx-num">€{{ cashModalAmounts.total.toFixed(2) }}</strong>
+            in cash from <strong>{{ cashModalBooking.customerName || 'the rider' }}</strong>
+            for trip <span class="tx-mono">{{ cashModalBooking.bookingCode }}</span>.
+            This confirmation is permanently logged in the settlement audit trail.
+          </span>
+        </label>
+
+        <div v-if="cashModalError" class="tx-modal-error" role="alert">
+          <i class="material-icons" style="font-size: 18px;">error_outline</i>
+          <span>{{ cashModalError }}</span>
+        </div>
+
+        <div style="display: flex; justify-content: flex-end; gap: 10px; flex-wrap: wrap; margin-top: 18px;">
+          <button
+            type="button"
+            class="tx-btn tx-btn-ghost"
+            :disabled="confirmingCashId === cashModalBooking.id"
+            @click="closeCashConfirmModal"
+          >
+            Confirm Later
+          </button>
+          <button
+            type="button"
+            class="tx-btn tx-btn-primary"
+            :disabled="!cashModalAttested || confirmingCashId === cashModalBooking.id"
+            @click="submitCashConfirmation"
+          >
+            <i class="material-icons" style="font-size: 17px;">verified</i>
+            {{
+              confirmingCashId === cashModalBooking.id
+                ? 'Recording Audit...'
+                : `Confirm €${cashModalAmounts.total.toFixed(2)} Collected`
+            }}
+          </button>
+        </div>
+      </div>
+    </div>
   </div>
 </template>
 
@@ -424,8 +558,13 @@ export default {
   data() {
     return {
       activeTab: 'dispatch',
+      completingRideId: null,
       confirmingCashId: null,
-      cashNotes: {},
+      cashModalBooking: null,
+      cashModalNote: '',
+      cashModalAttested: false,
+      cashModalError: '',
+      cashNotePresets: ['Exact cash received', 'Change provided', 'Rider receipt confirmed'],
       routePolyline: '',
       lastRouteKey: '',
       gpsStreaming: false,
@@ -481,6 +620,15 @@ export default {
         availabilityStatus: this.dash.profile.availabilityStatus,
         vehicle: this.dash.vehicle || null,
       };
+    },
+    cashModalAmounts() {
+      if (!this.cashModalBooking) {
+        return { total: 0, commission: 0, driverShare: 0 };
+      }
+      const total = Number(Number(this.cashModalBooking.finalFare || this.cashModalBooking.estimatedFare || 0).toFixed(2));
+      const commission = Number((total * 0.15).toFixed(2));
+      const driverShare = Number((total - commission).toFixed(2));
+      return { total, commission, driverShare };
     },
   },
   watch: {
@@ -657,13 +805,16 @@ export default {
       }
     },
     async completeActiveRide(id) {
+      if (this.completingRideId === id) return;
+      this.completingRideId = id;
       try {
         const res = await this.$store.dispatch('driver/completeRide', id);
         const b = res && res.booking;
-        if (b && b.paymentMethod === 'cash') {
+        if (b && b.paymentMethod === 'cash' && b.paymentStatus === 'pending') {
+          this.openCashConfirmModal(b);
           this.$store.dispatch('notification/pushToast', {
             title: 'Trip Completed · Cash Due',
-            message: `Confirm cash collection of €${Number(b.finalFare || b.estimatedFare).toFixed(2)} below once paid by the rider.`,
+            message: `Collect €${Number(b.finalFare || b.estimatedFare).toFixed(2)} in cash and confirm settlement.`,
             variant: 'info',
           });
         } else if (b && b.paymentStatus === 'paid') {
@@ -681,23 +832,55 @@ export default {
         }
       } catch (err) {
         this.$store.dispatch('notification/pushToast', { title: 'Completion Failed', message: err.message, variant: 'error' });
+      } finally {
+        this.completingRideId = null;
       }
     },
-    async confirmCashPayment(booking) {
-      this.confirmingCashId = booking.id;
+    openCashConfirmModal(booking) {
+      this.cashModalBooking = booking;
+      this.cashModalNote = '';
+      this.cashModalAttested = false;
+      this.cashModalError = '';
+    },
+    closeCashConfirmModal() {
+      if (this.cashModalBooking && this.confirmingCashId === this.cashModalBooking.id) return;
+      this.cashModalBooking = null;
+      this.cashModalNote = '';
+      this.cashModalAttested = false;
+      this.cashModalError = '';
+    },
+    applyCashNotePreset(preset) {
+      this.cashModalNote = preset;
+    },
+    async submitCashConfirmation() {
+      if (!this.cashModalBooking) return;
+      if (!this.cashModalAttested) {
+        this.cashModalError = 'Please attest that you physically received the cash fare before submitting.';
+        return;
+      }
+      const target = this.cashModalBooking;
+      this.confirmingCashId = target.id;
+      this.cashModalError = '';
       try {
         const res = await this.$store.dispatch('driver/confirmCash', {
-          id: booking.id,
-          note: this.cashNotes[booking.id] || '',
+          id: target.id,
+          note: this.cashModalNote,
         });
-        this.$delete(this.cashNotes, booking.id);
+        this.cashModalBooking = null;
+        this.cashModalNote = '';
+        this.cashModalAttested = false;
         this.$store.dispatch('notification/pushToast', {
           title: 'Cash Collection Audited',
           message: `Confirmed €${Number(res.confirmedAmount || 0).toFixed(2)} cash collected (85% net share €${Number(res.driverShare || 0).toFixed(2)}).`,
           variant: 'success',
         });
       } catch (err) {
-        this.$store.dispatch('notification/pushToast', { title: 'Confirmation Failed', message: err.message, variant: 'error' });
+        this.cashModalError = err.message || 'Unable to confirm cash collection.';
+        this.$store.dispatch('notification/pushToast', {
+          title: 'Confirmation Failed',
+          message: this.cashModalError,
+          variant: 'error',
+        });
       } finally {
         this.confirmingCashId = null;
       }
@@ -752,5 +935,59 @@ export default {
   background: var(--tx-accent);
   color: var(--tx-accent-ink);
   border-color: var(--tx-accent);
+}
+.tx-cash-breakdown {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+.tx-cash-breakdown-item {
+  background: var(--tx-surface-2);
+  border: 1px solid var(--tx-border);
+  border-radius: 10px;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+}
+.tx-attest-box {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin-top: 16px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: var(--tx-surface-2);
+  border: 1px solid var(--tx-border-strong);
+  cursor: pointer;
+  transition: border-color 160ms ease, background-color 160ms ease;
+}
+.tx-attest-box.is-checked {
+  border-color: var(--tx-accent);
+  background: rgba(198, 255, 0, 0.08);
+}
+.tx-attest-checkbox {
+  margin-top: 3px;
+  width: 17px;
+  height: 17px;
+  accent-color: var(--tx-accent);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.tx-modal-error {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: rgba(255, 92, 104, 0.14);
+  border: 1px solid rgba(255, 92, 104, 0.4);
+  color: var(--tx-error);
+  font-size: 13px;
+}
+@media (max-width: 560px) {
+  .tx-cash-breakdown {
+    grid-template-columns: 1fr;
+  }
 }
 </style>

@@ -52,6 +52,33 @@
             </div>
           </div>
 
+          <!-- Live Cash Settlement Status Banner -->
+          <div
+            v-if="booking.status === 'COMPLETED' && booking.paymentMethod === 'cash'"
+            class="tx-cash-status-callout"
+            :class="booking.paymentStatus === 'paid' ? 'is-confirmed' : 'is-pending'"
+          >
+            <i class="material-icons" style="font-size: 20px; flex-shrink: 0;">
+              {{ booking.paymentStatus === 'paid' ? 'verified' : 'payments' }}
+            </i>
+            <div>
+              <div style="font-weight: 700; font-size: 13.5px;">
+                {{
+                  booking.paymentStatus === 'paid'
+                    ? 'Cash Receipt Confirmed & Audited'
+                    : 'Cash Payment Pending Driver Confirmation'
+                }}
+              </div>
+              <div class="tx-muted" style="font-size: 12.5px; margin-top: 2px;">
+                {{
+                  booking.paymentStatus === 'paid'
+                    ? `Driver confirmed receipt of €${Number(booking.finalFare || booking.estimatedFare).toFixed(2)} in cash and finalized your trip settlement.`
+                    : `Pay €${Number(booking.finalFare || booking.estimatedFare).toFixed(2)} directly in cash. Your receipt updates automatically once the driver logs confirmation.`
+                }}
+              </div>
+            </div>
+          </div>
+
           <!-- Telemetry Source Notice (no fake GPS claims) -->
           <div class="tx-muted" style="font-size: 12px; margin-top: 12px;">
             {{ liveTelemetryReceived ? 'Live driver GPS stream active via Socket.IO.' : 'Showing driver’s last reported dispatch coordinates (demo coordinates until driver device streams GPS).' }}
@@ -401,5 +428,25 @@ export default {
 .tx-step-label {
   font-size: 10.5px;
   font-weight: 700;
+}
+.tx-cash-status-callout {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin-top: 14px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--tx-border-strong);
+  background: var(--tx-surface-2);
+}
+.tx-cash-status-callout.is-pending {
+  border-color: rgba(245, 183, 73, 0.45);
+  background: rgba(245, 183, 73, 0.08);
+  color: var(--tx-warning);
+}
+.tx-cash-status-callout.is-confirmed {
+  border-color: rgba(32, 201, 151, 0.45);
+  background: rgba(32, 201, 151, 0.09);
+  color: var(--tx-success);
 }
 </style>
