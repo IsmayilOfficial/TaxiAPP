@@ -19,6 +19,16 @@
         </div>
 
         <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
+          <button
+            type="button"
+            class="tx-btn tx-btn-sm"
+            :class="gpsStreaming ? 'tx-btn-primary' : 'tx-btn-secondary'"
+            @click="toggleLiveGpsStream"
+          >
+            <i class="material-icons" style="font-size: 16px;">{{ gpsStreaming ? 'sensors' : 'gps_fixed' }}</i>
+            {{ gpsStreaming ? 'Streaming Live GPS' : 'Live GPS Stream' }}
+          </button>
+
           <button type="button" class="tx-btn tx-btn-secondary tx-btn-sm" @click="syncBrowserGps">
             <i class="material-icons" style="font-size: 16px;">my_location</i>
             Sync GPS
@@ -253,13 +263,20 @@
           <!-- Right: Driver Navigation Map -->
           <div class="tx-card" style="padding: 12px;">
             <interactive-route-map
+              mode="tracking"
               :pickup="mapPickup"
               :destination="mapDest"
-              :driver-location="{ lat: dash.profile.latitude, lng: dash.profile.longitude }"
+              :driver-location="driverMapLocation"
+              :driver-info="driverMapInfo"
+              :encoded-polyline="routePolyline"
+              :live-telemetry="gpsStreaming"
               height="480px"
             />
-            <div class="tx-muted" style="font-size: 12px; padding: 10px 6px 2px;">
-              Current driver coordinates: <span class="tx-mono">{{ dash.profile.latitude.toFixed(4) }}, {{ dash.profile.longitude.toFixed(4) }}</span>
+            <div class="tx-muted" style="font-size: 12px; padding: 10px 6px 2px; display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap;">
+              <span>
+                Current driver coordinates: <span class="tx-mono">{{ Number(driverMapLocation.lat).toFixed(4) }}, {{ Number(driverMapLocation.lng).toFixed(4) }}</span>
+              </span>
+              <span v-if="gpsStreaming" class="tx-mono" style="color: var(--tx-accent);">● Broadcasting GPS telemetry</span>
             </div>
           </div>
         </div>
@@ -406,6 +423,12 @@ export default {
       activeTab: 'dispatch',
       confirmingCashId: null,
       cashNotes: {},
+      routePolyline: '',
+      lastRouteKey: '',
+      gpsStreaming: false,
+      gpsWatchId: null,
+      lastGpsSentAt: 0,
+      liveCoords: null,
       driverForm: { fullName: '', mobileNumber: '', licenseNumber: '' },
       vehicleForm: { make: '', model: '', plateNumber: '', year: 2024, color: '', category: 'Economy' },
     };
@@ -423,15 +446,38 @@ export default {
     userName() {
       return this.$store.getters.user || 'Driver';
     },
+    activeMapTrip() {
+      return this.dash && (this.dash.activeRide || (this.dash.incomingRequests && this.dash.incomingRequests[0]) || null);
+    },
     mapPickup() {
-      const target = this.dash && (this.dash.activeRide || this.dash.incomingRequests[0]);
-      if (target) return { lat: target.pickupLat, lng: target.pickupLng };
-      return { lat: 58.3801, lng: 26.7221 };
+      if (this.activeMapTrip) {
+        return { lat: this.activeMapTrip.pickupLat, lng: this.activeMapTrip.pickupLng };
+      }
+      return null;
     },
     mapDest() {
-      const target = this.dash && (this.dash.activeRide || this.dash.incomingRequests[0]);
-      if (target) return { lat: target.destinationLat, lng: target.destinationLng };
-      return { lat: 58.3854, lng: 26.7253 };
+      if (this.activeMapTrip) {
+        return { lat: this.activeMapTrip.destinationLat, lng: this.activeMapTrip.destinationLng };
+      }
+      return null;
+    },
+    driverMapLocation() {
+      if (this.liveCoords) return this.liveCoords;
+      const p = this.dash && this.dash.profile;
+      return {
+        lat: p ? Number(p.latitude) : 58.3801,
+        lng: p ? Number(p.longitude) : 26.7221,
+        updatedAt: p ? p.updatedAt : null,
+      };
+    },
+    driverMapInfo() {
+      if (!this.dash) return null;
+      return {
+        fullName: this.userName,
+        averageRating: this.dash.profile.averageRating,
+        availabilityStatus: this.dash.profile.availabilityStatus,
+        vehicle: this.dash.vehicle || null,
+      };
     },
   },
   watch: {
@@ -446,12 +492,36 @@ export default {
       if (val.vehicle) {
         this.vehicleForm = { ...val.vehicle };
       }
+      this.syncTripPolyline();
     },
   },
   mounted() {
     this.refreshAll();
   },
+  beforeDestroy() {
+    this.stopGpsStream();
+  },
   methods: {
+    async syncTripPolyline() {
+      const trip = this.activeMapTrip;
+      if (!trip) {
+        this.routePolyline = '';
+        this.lastRouteKey = '';
+        return;
+      }
+      const key = `${Number(trip.pickupLat).toFixed(5)},${Number(trip.pickupLng).toFixed(5)}->${Number(trip.destinationLat).toFixed(5)},${Number(trip.destinationLng).toFixed(5)}`;
+      if (key === this.lastRouteKey && this.routePolyline) return;
+      this.lastRouteKey = key;
+      const res = await this.$store.dispatch('booking/fetchRoutePolyline', {
+        pickupLat: trip.pickupLat,
+        pickupLng: trip.pickupLng,
+        destinationLat: trip.destinationLat,
+        destinationLng: trip.destinationLng,
+      });
+      if (res && res.encodedPolyline) {
+        this.routePolyline = res.encodedPolyline;
+      }
+    },
     async refreshAll() {
       try {
         await this.$store.dispatch('driver/fetchDashboard');
@@ -471,18 +541,88 @@ export default {
         this.$store.dispatch('notification/pushToast', { title: 'Error', message: err.message, variant: 'error' });
       }
     },
+    toggleLiveGpsStream() {
+      if (this.gpsStreaming) {
+        this.stopGpsStream();
+        this.$store.dispatch('notification/pushToast', {
+          title: 'Live GPS Paused',
+          message: 'Continuous location broadcast stopped.',
+        });
+        return;
+      }
+      if (!navigator.geolocation) {
+        this.$store.dispatch('notification/pushToast', {
+          title: 'GPS Unavailable',
+          message: 'Browser geolocation is not supported on this device.',
+          variant: 'error',
+        });
+        return;
+      }
+      this.gpsStreaming = true;
+      this.gpsWatchId = navigator.geolocation.watchPosition(
+        async (pos) => {
+          const { latitude, longitude, heading, speed } = pos.coords;
+          this.liveCoords = {
+            lat: latitude,
+            lng: longitude,
+            heading: Number.isFinite(heading) ? heading : undefined,
+            speed: Number.isFinite(speed) ? speed : undefined,
+            updatedAt: new Date().toISOString(),
+          };
+          const now = Date.now();
+          if (now - this.lastGpsSentAt < 4000) return;
+          this.lastGpsSentAt = now;
+          try {
+            await this.$store.dispatch('driver/updateLocation', {
+              latitude,
+              longitude,
+              heading: Number.isFinite(heading) ? heading : undefined,
+              speed: Number.isFinite(speed) ? speed : undefined,
+            });
+          } catch {
+            // Keep UI responsive; next watch tick retries
+          }
+        },
+        () => {
+          this.stopGpsStream();
+          this.$store.dispatch('notification/pushToast', {
+            title: 'Location Denied',
+            message: 'Browser geolocation permission was not granted.',
+            variant: 'error',
+          });
+        },
+        { enableHighAccuracy: true, maximumAge: 3000, timeout: 10000 }
+      );
+    },
+    stopGpsStream() {
+      if (this.gpsWatchId !== null && navigator.geolocation) {
+        navigator.geolocation.clearWatch(this.gpsWatchId);
+        this.gpsWatchId = null;
+      }
+      this.gpsStreaming = false;
+    },
     syncBrowserGps() {
       if (!navigator.geolocation) return;
       navigator.geolocation.getCurrentPosition(
         async (pos) => {
+          const { latitude, longitude, heading, speed } = pos.coords;
+          this.liveCoords = {
+            lat: latitude,
+            lng: longitude,
+            heading: Number.isFinite(heading) ? heading : undefined,
+            speed: Number.isFinite(speed) ? speed : undefined,
+            updatedAt: new Date().toISOString(),
+          };
           await this.$store.dispatch('driver/updateLocation', {
-            latitude: pos.coords.latitude,
-            longitude: pos.coords.longitude,
+            latitude,
+            longitude,
+            heading: Number.isFinite(heading) ? heading : undefined,
+            speed: Number.isFinite(speed) ? speed : undefined,
           });
           await this.refreshAll();
           this.$store.dispatch('notification/pushToast', {
             title: 'GPS Updated',
-            message: `Location broadcasted (${pos.coords.latitude.toFixed(4)}, ${pos.coords.longitude.toFixed(4)})`,
+            message: `Location broadcasted (${latitude.toFixed(4)}, ${longitude.toFixed(4)})`,
             variant: 'success',
           });
         },

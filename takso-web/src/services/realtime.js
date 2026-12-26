@@ -1,6 +1,7 @@
 import io from 'socket.io-client';
 
 let socketInstance = null;
+const joinedBookingRooms = new Set();
 
 export function connectRealtime(token, handlers = {}) {
   if (!token) return null;
@@ -15,6 +16,12 @@ export function connectRealtime(token, handlers = {}) {
     transports: ['websocket', 'polling'],
     reconnection: true,
     reconnectionAttempts: 8,
+  });
+
+  socket.on('connect', () => {
+    joinedBookingRooms.forEach((bookingId) => {
+      socket.emit('booking:join', Number(bookingId));
+    });
   });
 
   if (handlers.onBookingUpdated) {
@@ -38,6 +45,7 @@ export function connectRealtime(token, handlers = {}) {
 }
 
 export function disconnectRealtime() {
+  joinedBookingRooms.clear();
   if (socketInstance) {
     socketInstance.disconnect();
     socketInstance = null;
@@ -45,13 +53,21 @@ export function disconnectRealtime() {
 }
 
 export function joinBookingRoom(bookingId) {
-  if (socketInstance && bookingId) {
-    socketInstance.emit('booking:join', Number(bookingId));
+  const id = Number(bookingId);
+  if (!id) return;
+  joinedBookingRooms.add(id);
+  if (socketInstance && socketInstance.connected) {
+    socketInstance.emit('booking:join', id);
+  } else if (socketInstance) {
+    socketInstance.emit('booking:join', id);
   }
 }
 
 export function leaveBookingRoom(bookingId) {
-  if (socketInstance && bookingId) {
-    socketInstance.emit('booking:leave', Number(bookingId));
+  const id = Number(bookingId);
+  if (!id) return;
+  joinedBookingRooms.delete(id);
+  if (socketInstance) {
+    socketInstance.emit('booking:leave', id);
   }
 }

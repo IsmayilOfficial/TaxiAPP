@@ -118,9 +118,14 @@
       <!-- Right Live Tracking Map -->
       <div class="tx-card" style="padding: 12px;">
         <interactive-route-map
+          mode="tracking"
           :pickup="{ lat: booking.pickupLat, lng: booking.pickupLng }"
           :destination="{ lat: booking.destinationLat, lng: booking.destinationLng }"
           :driver-location="driverLocation"
+          :driver-info="driverInfo"
+          :encoded-polyline="routePolyline"
+          :default-follow-driver="true"
+          :live-telemetry="liveTelemetryReceived"
           height="520px"
         />
       </div>
@@ -171,6 +176,8 @@ export default {
       loading: true,
       cancelling: false,
       liveTelemetryReceived: false,
+      routePolyline: '',
+      lastRouteKey: '',
       ratingModalOpen: false,
       ratingScore: 5,
       ratingComment: '',
@@ -197,6 +204,16 @@ export default {
       return {
         lat: Number(this.booking.driver.latitude),
         lng: Number(this.booking.driver.longitude),
+        heading: this.booking.driver.heading,
+        speed: this.booking.driver.speed,
+        updatedAt: this.booking.driver.updatedAt || null,
+      };
+    },
+    driverInfo() {
+      if (!this.booking || !this.booking.driver) return null;
+      return {
+        ...this.booking.driver,
+        vehicle: this.booking.vehicle || null,
       };
     },
     currentStepIndex() {
@@ -235,6 +252,18 @@ export default {
         this.liveTelemetryReceived = true;
       }
     },
+    booking: {
+      deep: true,
+      handler(val) {
+        if (val) {
+          this.ensureRoutePolyline(val);
+        }
+      },
+    },
+    '$route.params.id'(newId, oldId) {
+      if (oldId) leaveBookingRoom(oldId);
+      if (newId !== oldId) this.loadBooking();
+    },
   },
   async mounted() {
     await this.loadBooking();
@@ -245,6 +274,21 @@ export default {
     }
   },
   methods: {
+    async ensureRoutePolyline(booking) {
+      if (!booking || !booking.pickupLat || !booking.destinationLat) return;
+      const key = `${Number(booking.pickupLat).toFixed(5)},${Number(booking.pickupLng).toFixed(5)}->${Number(booking.destinationLat).toFixed(5)},${Number(booking.destinationLng).toFixed(5)}`;
+      if (key === this.lastRouteKey && this.routePolyline) return;
+      this.lastRouteKey = key;
+      const res = await this.$store.dispatch('booking/fetchRoutePolyline', {
+        pickupLat: booking.pickupLat,
+        pickupLng: booking.pickupLng,
+        destinationLat: booking.destinationLat,
+        destinationLng: booking.destinationLng,
+      });
+      if (res && res.encodedPolyline) {
+        this.routePolyline = res.encodedPolyline;
+      }
+    },
     async loadBooking() {
       this.loading = true;
       try {
@@ -254,6 +298,7 @@ export default {
           : await this.$store.dispatch('booking/fetchActiveBooking');
         if (b && b.id) {
           joinBookingRoom(b.id);
+          await this.ensureRoutePolyline(b);
         }
       } catch (err) {
         this.$store.dispatch('notification/pushToast', {

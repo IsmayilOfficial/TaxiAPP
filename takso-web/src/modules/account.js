@@ -47,6 +47,9 @@ function attachRealtime(token, dispatch, commit) {
     onDriverLocation: (payload) => {
       commit('booking/SET_DRIVER_LIVE_COORDS', payload, { root: true });
     },
+    onDriverStatus: (payload) => {
+      commit('booking/UPDATE_FLEET_DRIVER_STATUS', payload, { root: true });
+    },
     onNotification: (notif) => {
       dispatch('notification/receiveRealtimeNotification', notif, { root: true });
     },

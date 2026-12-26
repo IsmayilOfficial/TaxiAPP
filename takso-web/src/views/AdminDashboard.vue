@@ -237,8 +237,86 @@
 
         <!-- 5. LIVE OPERATIONS -->
         <section v-if="activeSection === 'live'" class="tx-card">
-          <h2 style="margin: 0 0 12px;">Live Fleet Operations Map</h2>
-          <interactive-route-map :fleet-drivers="liveDrivers" height="500px" />
+          <div style="display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 14px;">
+            <div>
+              <h2 style="margin: 0;">Live Fleet Operations Map</h2>
+              <div class="tx-muted" style="font-size: 13px;">
+                Real-time Socket.IO driver telemetry · Click any vehicle marker or active ride below to inspect route &amp; status
+              </div>
+            </div>
+            <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
+              <button v-if="selectedOpsBooking" type="button" class="tx-btn tx-btn-ghost tx-btn-sm" @click="clearOpsOverlay">
+                Clear Route Overlay
+              </button>
+              <button type="button" class="tx-btn tx-btn-secondary tx-btn-sm" @click="refreshLiveOps">
+                Refresh Fleet
+              </button>
+            </div>
+          </div>
+
+          <interactive-route-map
+            mode="fleet"
+            :fleet-drivers="liveDrivers"
+            :pickup="selectedOpsPickup"
+            :destination="selectedOpsDest"
+            :driver-location="selectedOpsDriverLoc"
+            :driver-info="selectedOpsDriverInfo"
+            :encoded-polyline="selectedOpsPolyline"
+            height="520px"
+            @select-driver="onSelectFleetDriver"
+          />
+
+          <div class="tx-grid-2" style="margin-top: 16px;">
+            <div class="tx-surface-sub" style="padding: 14px;">
+              <div class="tx-label">Selected Vehicle Unit</div>
+              <div v-if="selectedFleetDriver">
+                <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px;">
+                  <strong style="font-size: 15px;">{{ selectedFleetDriver.fullName || selectedFleetDriver.driver_name }}</strong>
+                  <span class="tx-status-tag" :class="selectedFleetDriver.status === 'Available' ? 'tx-status-tag--success' : 'tx-status-tag--warning'">
+                    {{ selectedFleetDriver.status }}
+                  </span>
+                </div>
+                <div class="tx-muted" style="font-size: 12.5px; margin-top: 4px;">
+                  <span v-if="selectedFleetDriver.vehicle">
+                    {{ selectedFleetDriver.vehicle.make }} {{ selectedFleetDriver.vehicle.model }} · {{ selectedFleetDriver.vehicle.plateNumber }} ({{ selectedFleetDriver.vehicle.category }})
+                  </span>
+                  <span v-else>Verified Fleet Unit</span>
+                </div>
+                <div class="tx-mono" style="font-size: 12px; margin-top: 6px; color: var(--tx-accent);">
+                  {{ Number(selectedFleetDriver.latitude).toFixed(5) }}, {{ Number(selectedFleetDriver.longitude).toFixed(5) }}
+                  · ★ {{ Number(selectedFleetDriver.averageRating || 4.8).toFixed(2) }}
+                </div>
+              </div>
+              <div v-else class="tx-muted" style="font-size: 13px;">
+                Click any cab marker on the map to inspect live coordinates, vehicle tier, and rating.
+              </div>
+            </div>
+
+            <div class="tx-surface-sub" style="padding: 14px;">
+              <div class="tx-label">Active Dispatch Routes ({{ activeOpsBookings.length }})</div>
+              <div v-if="activeOpsBookings.length === 0" class="tx-muted" style="font-size: 13px;">
+                No active dispatches in progress right now.
+              </div>
+              <div v-else style="display: flex; flex-direction: column; gap: 8px; max-height: 150px; overflow-y: auto;">
+                <button
+                  v-for="b in activeOpsBookings"
+                  :key="b.id"
+                  type="button"
+                  class="tx-ops-trip-btn"
+                  :class="{ 'is-selected': selectedOpsBooking && selectedOpsBooking.id === b.id }"
+                  @click="inspectOpsBooking(b)"
+                >
+                  <div style="display: flex; justify-content: space-between; width: 100%; font-size: 12.5px;">
+                    <strong class="tx-mono">{{ b.bookingCode }} · {{ b.driverName || 'Unassigned' }}</strong>
+                    <span class="tx-mono" style="color: var(--tx-accent);">{{ b.status }}</span>
+                  </div>
+                  <div class="tx-muted" style="font-size: 11.5px; text-align: left;">
+                    {{ b.pickupAddress }} → {{ b.destinationAddress }}
+                  </div>
+                </button>
+              </div>
+            </div>
+          </div>
         </section>
 
         <!-- 6. VEHICLES -->
@@ -479,7 +557,6 @@ export default {
       overview: null,
       customers: [],
       drivers: [],
-      liveDrivers: [],
       bookings: [],
       vehicles: [],
       payments: [],
@@ -488,6 +565,9 @@ export default {
       reviews: [],
       auditLogs: [],
       settings: null,
+      selectedFleetDriverId: null,
+      selectedOpsBooking: null,
+      selectedOpsPolyline: '',
       promoForm: { code: '', title: '', discountPercent: 15, maxDiscount: 10 },
       broadcast: { title: '', message: '', targetRole: 'all' },
     };
@@ -498,6 +578,41 @@ export default {
     },
     isAdminUser() {
       return this.role === 3 || this.role === 4;
+    },
+    liveDrivers() {
+      return this.$store.getters['booking/driverList'] || [];
+    },
+    selectedFleetDriver() {
+      if (!this.selectedFleetDriverId) return null;
+      return this.liveDrivers.find((d) => Number(d.driverId || d.id) === Number(this.selectedFleetDriverId)) || null;
+    },
+    activeOpsBookings() {
+      const activeStatuses = ['REQUESTED', 'MATCHING', 'ACCEPTED', 'DRIVER_ARRIVING', 'DRIVER_ARRIVED', 'IN_PROGRESS'];
+      return (this.bookings || []).filter((b) => activeStatuses.includes(b.status));
+    },
+    selectedOpsPickup() {
+      if (!this.selectedOpsBooking) return null;
+      return { lat: Number(this.selectedOpsBooking.pickupLat), lng: Number(this.selectedOpsBooking.pickupLng) };
+    },
+    selectedOpsDest() {
+      if (!this.selectedOpsBooking) return null;
+      return { lat: Number(this.selectedOpsBooking.destinationLat), lng: Number(this.selectedOpsBooking.destinationLng) };
+    },
+    selectedOpsDriverLoc() {
+      if (!this.selectedOpsBooking || !this.selectedOpsBooking.driverId) return null;
+      const drv = this.liveDrivers.find((d) => Number(d.driverId || d.driver_id) === Number(this.selectedOpsBooking.driverId));
+      if (!drv) return null;
+      return {
+        lat: Number(drv.latitude),
+        lng: Number(drv.longitude),
+        heading: drv.heading,
+        speed: drv.speed,
+        updatedAt: drv.updatedAt,
+      };
+    },
+    selectedOpsDriverInfo() {
+      if (!this.selectedOpsBooking || !this.selectedOpsBooking.driverId) return null;
+      return this.liveDrivers.find((d) => Number(d.driverId || d.driver_id) === Number(this.selectedOpsBooking.driverId)) || null;
     },
   },
   watch: {
@@ -554,7 +669,7 @@ export default {
       if (id === 'customers') this.customers = (await apiRequest('/admin/customers')).data || [];
       if (id === 'drivers') this.drivers = (await apiRequest('/admin/drivers')).data || [];
       if (id === 'rides') this.bookings = (await apiRequest('/admin/bookings')).data || [];
-      if (id === 'live') this.liveDrivers = (await apiRequest('/get_drivers')).data || [];
+      if (id === 'live') await this.refreshLiveOps();
       if (id === 'vehicles') this.vehicles = (await apiRequest('/admin/vehicles')).data || [];
       if (id === 'payments') this.payments = (await apiRequest('/admin/payments')).data || [];
       if (id === 'transactions') this.transactions = (await apiRequest('/admin/transactions')).data || [];
@@ -568,6 +683,37 @@ export default {
         this.settings = setRes;
         this.auditLogs = logRes.data || [];
       }
+    },
+    async refreshLiveOps() {
+      const [, bookingsRes] = await Promise.all([
+        this.$store.dispatch('booking/fetchDrivers'),
+        apiRequest('/admin/bookings'),
+      ]);
+      this.bookings = (bookingsRes && bookingsRes.data) || [];
+    },
+    onSelectFleetDriver(driver) {
+      if (!driver) return;
+      this.selectedFleetDriverId = driver.driverId || driver.id;
+    },
+    async inspectOpsBooking(booking) {
+      this.selectedOpsBooking = booking;
+      this.selectedOpsPolyline = '';
+      if (booking.driverId) {
+        this.selectedFleetDriverId = booking.driverId;
+      }
+      const route = await this.$store.dispatch('booking/fetchRoutePolyline', {
+        pickupLat: booking.pickupLat,
+        pickupLng: booking.pickupLng,
+        destinationLat: booking.destinationLat,
+        destinationLng: booking.destinationLng,
+      });
+      if (route && route.encodedPolyline) {
+        this.selectedOpsPolyline = route.encodedPolyline;
+      }
+    },
+    clearOpsOverlay() {
+      this.selectedOpsBooking = null;
+      this.selectedOpsPolyline = '';
     },
     async loadOverview() {
       const qs = new URLSearchParams();
@@ -721,6 +867,22 @@ export default {
   border-radius: 10px;
   font-size: 13.5px;
   margin-bottom: 14px;
+}
+.tx-ops-trip-btn {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 9px 11px;
+  border-radius: 9px;
+  border: 1px solid var(--tx-border);
+  background: var(--tx-surface);
+  color: var(--tx-text);
+  cursor: pointer;
+}
+.tx-ops-trip-btn.is-selected {
+  border-color: var(--tx-accent);
+  background: rgba(198, 255, 0, 0.08);
 }
 @media (max-width: 900px) {
   .tx-admin-layout { grid-template-columns: 1fr; }

@@ -166,6 +166,7 @@
     <!-- Right Interactive Google Map -->
     <div class="tx-book-map">
       <interactive-route-map
+        mode="route"
         :pickup="{ lat: pickupLat, lng: pickupLng }"
         :destination="{ lat: destinationLat, lng: destinationLng }"
         :fleet-drivers="fleetDrivers"
@@ -208,7 +209,6 @@ export default {
       scheduledFor: '',
       rideInstructions: '',
       savedLocations: [],
-      fleetDrivers: [],
       routeData: {
         distanceMeters: 2200,
         durationSeconds: 360,
@@ -235,6 +235,9 @@ export default {
     wallet() {
       return this.$store.getters.wallet;
     },
+    fleetDrivers() {
+      return this.isAuthenticated ? this.$store.getters['booking/driverList'] || [] : [];
+    },
     insufficientWallet() {
       return Number(this.wallet || 0) < this.selectedFare;
     },
@@ -252,12 +255,11 @@ export default {
   methods: {
     async loadUserExtras() {
       try {
-        const [locs, drivers] = await Promise.all([
+        const [locs] = await Promise.all([
           apiRequest('/users/saved-locations'),
           this.$store.dispatch('booking/fetchDrivers'),
         ]);
         this.savedLocations = locs.data || [];
-        this.fleetDrivers = drivers || [];
       } catch {
         // Ignore when guest
       }

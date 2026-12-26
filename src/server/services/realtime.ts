@@ -107,7 +107,7 @@ export function emitDriverRequest(driverUserId: number, payload: unknown): void 
 
 export function emitDriverLocation(
   driverUserId: number,
-  coords: { latitude: number; longitude: number; status?: string },
+  coords: { latitude: number; longitude: number; status?: string; heading?: number; speed?: number },
   activeBookingIds: number[] = []
 ): void {
   if (!io) return;

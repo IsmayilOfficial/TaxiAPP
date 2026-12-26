@@ -51,6 +51,7 @@ async function hydrateDriversList(viewer?: { id: number; role: string }) {
       ratingCount: p.ratingCount,
       acceptanceRate: p.acceptanceRate,
       totalRides: p.totalRides,
+      updatedAt: p.updatedAt,
       vehicle: v || null,
     };
   });
@@ -92,6 +93,15 @@ router.patch('/update_driver_location', requireAuth, requireRole('driver'), asyn
     const lat = Number(params.latitude);
     const lng = Number(params.longitude);
 
+    const heading =
+      params.heading !== undefined && params.heading !== null && Number.isFinite(Number(params.heading))
+        ? Number(params.heading)
+        : undefined;
+    const speed =
+      params.speed !== undefined && params.speed !== null && Number.isFinite(Number(params.speed))
+        ? Number(params.speed)
+        : undefined;
+
     if (Number.isNaN(lat) || Number.isNaN(lng) || lat < -90 || lat > 90 || lng < -180 || lng > 180) {
       res.status(422).json({ error: 'Valid latitude and longitude are required' });
       return;
@@ -120,7 +130,13 @@ router.patch('/update_driver_location', requireAuth, requireRole('driver'), asyn
 
     emitDriverLocation(
       req.currentUser!.id,
-      { latitude: lat, longitude: lng, status: updated.availabilityStatus },
+      {
+        latitude: lat,
+        longitude: lng,
+        status: updated.availabilityStatus,
+        heading,
+        speed,
+      },
       activeBookings.map((b) => b.id)
     );
 
@@ -151,13 +167,36 @@ router.patch('/update_status', requireAuth, requireRole('driver'), async (req: A
       return;
     }
 
+    const activeBookings = await db
+      .select({ id: bookings.id })
+      .from(bookings)
+      .where(
+        and(
+          eq(bookings.driverId, req.currentUser!.id),
+          inArray(bookings.status, ['MATCHING', 'ACCEPTED', 'DRIVER_ARRIVING', 'DRIVER_ARRIVED', 'IN_PROGRESS'])
+        )
+      );
+
     const io = getIO();
     if (io) {
       io.to('admin:ops').emit('driver:status', {
         driverId: req.currentUser!.id,
         status,
+        latitude: updated.latitude,
+        longitude: updated.longitude,
+        updatedAt: updated.updatedAt,
       });
     }
+
+    emitDriverLocation(
+      req.currentUser!.id,
+      {
+        latitude: updated.latitude,
+        longitude: updated.longitude,
+        status,
+      },
+      activeBookings.map((b) => b.id)
+    );
 
     res.json({ status: 'ok', message: 'updated sucessfully', availabilityStatus: status });
   } catch (err) {

@@ -48,10 +48,10 @@ export default {
       await dispatch('fetchDashboard');
       return res;
     },
-    async updateLocation(_ctx, { latitude, longitude }) {
+    async updateLocation(_ctx, { latitude, longitude, heading, speed }) {
       return apiRequest('/update_driver_location', {
         method: 'PATCH',
-        body: { location_data: { latitude, longitude } },
+        body: { location_data: { latitude, longitude, heading, speed } },
       });
     },
     async acceptOrder({ dispatch }, bookingId) {

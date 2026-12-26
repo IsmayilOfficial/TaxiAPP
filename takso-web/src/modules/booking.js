@@ -1,11 +1,17 @@
 import { apiRequest } from '../services/api';
 
+function makeRouteKey(pLat, pLng, dLat, dLng) {
+  return `${Number(pLat).toFixed(5)},${Number(pLng).toFixed(5)}->${Number(dLat).toFixed(5)},${Number(dLng).toFixed(5)}`;
+}
+
 export default {
   namespaced: true,
   state: {
     activeBooking: null,
     driverList: [],
     driverLiveCoords: null,
+    routeCache: {},
+    routeFetchHalted: false,
     draftTrip: {
       pickupAddress: 'Raekoja plats 1, 51003 Tartu, Estonia',
       pickupLat: 58.3801,
@@ -21,6 +27,7 @@ export default {
     activeBooking: (state) => state.activeBooking,
     driverList: (state) => state.driverList,
     driverLiveCoords: (state) => state.driverLiveCoords,
+    routeCache: (state) => state.routeCache,
     draftTrip: (state) => state.draftTrip,
     estimate: (state) => state.estimate,
   },
@@ -32,17 +39,61 @@ export default {
       state.driverList = Array.isArray(list) ? list : [];
     },
     SET_DRIVER_LIVE_COORDS(state, coords) {
+      if (!coords) return;
       state.driverLiveCoords = coords;
-      if (state.activeBooking && state.activeBooking.driver && coords && state.activeBooking.driver.id === coords.driverId) {
+      if (state.activeBooking && state.activeBooking.driver && state.activeBooking.driver.id === coords.driverId) {
         state.activeBooking = {
           ...state.activeBooking,
           driver: {
             ...state.activeBooking.driver,
-            latitude: coords.latitude,
-            longitude: coords.longitude,
+            latitude: Number(coords.latitude),
+            longitude: Number(coords.longitude),
+            heading: coords.heading !== undefined ? Number(coords.heading) : state.activeBooking.driver.heading,
+            speed: coords.speed !== undefined ? Number(coords.speed) : state.activeBooking.driver.speed,
+            availabilityStatus: coords.status || state.activeBooking.driver.availabilityStatus,
+            updatedAt: coords.updatedAt || new Date().toISOString(),
           },
         };
       }
+      if (Array.isArray(state.driverList) && state.driverList.length > 0) {
+        state.driverList = state.driverList.map((d) => {
+          const matchId = Number(d.driverId || d.driver_id);
+          if (matchId !== Number(coords.driverId)) return d;
+          return {
+            ...d,
+            latitude: Number(coords.latitude),
+            longitude: Number(coords.longitude),
+            status: coords.status || d.status,
+            availabilityStatus: coords.status || d.availabilityStatus,
+            heading: coords.heading !== undefined ? Number(coords.heading) : d.heading,
+            speed: coords.speed !== undefined ? Number(coords.speed) : d.speed,
+            updatedAt: coords.updatedAt || new Date().toISOString(),
+          };
+        });
+      }
+    },
+    UPDATE_FLEET_DRIVER_STATUS(state, payload) {
+      if (!payload) return;
+      if (Array.isArray(state.driverList) && state.driverList.length > 0) {
+        state.driverList = state.driverList.map((d) => {
+          const matchId = Number(d.driverId || d.driver_id);
+          if (matchId !== Number(payload.driverId)) return d;
+          return {
+            ...d,
+            status: payload.status || d.status,
+            availabilityStatus: payload.status || d.availabilityStatus,
+            latitude: payload.latitude !== undefined ? Number(payload.latitude) : d.latitude,
+            longitude: payload.longitude !== undefined ? Number(payload.longitude) : d.longitude,
+            updatedAt: payload.updatedAt || new Date().toISOString(),
+          };
+        });
+      }
+    },
+    CACHE_ROUTE(state, { key, data }) {
+      state.routeCache = { ...state.routeCache, [key]: data };
+    },
+    SET_ROUTE_FETCH_HALTED(state, halted) {
+      state.routeFetchHalted = Boolean(halted);
     },
     SET_DRAFT_TRIP(state, partial) {
       state.draftTrip = { ...state.draftTrip, ...partial };
@@ -67,12 +118,87 @@ export default {
       commit('SET_ACTIVE_BOOKING', res.booking || null);
       return res.booking;
     },
+    async fetchRoutePolyline({ state, commit }, { pickupLat, pickupLng, destinationLat, destinationLng }) {
+      const pLat = Number(pickupLat);
+      const pLng = Number(pickupLng);
+      const dLat = Number(destinationLat);
+      const dLng = Number(destinationLng);
+      if (
+        !Number.isFinite(pLat) ||
+        !Number.isFinite(pLng) ||
+        !Number.isFinite(dLat) ||
+        !Number.isFinite(dLng) ||
+        (pLat === dLat && pLng === dLng)
+      ) {
+        return null;
+      }
+
+      const key = makeRouteKey(pLat, pLng, dLat, dLng);
+      if (state.routeCache[key]) {
+        return state.routeCache[key];
+      }
+      if (state.routeFetchHalted) {
+        return null;
+      }
+
+      try {
+        const res = await apiRequest('/maps/route', {
+          method: 'POST',
+          body: { pickupLat: pLat, pickupLng: pLng, destinationLat: dLat, destinationLng: dLng },
+        });
+        const cached = {
+          encodedPolyline: res.encodedPolyline || '',
+          mode: res.mode || 'haversine_fallback',
+          distanceText: res.distanceText || '',
+          durationText: res.durationText || '',
+        };
+        commit('CACHE_ROUTE', { key, data: cached });
+        return cached;
+      } catch (err) {
+        if (err && [400, 403, 429].includes(Number(err.status))) {
+          commit('SET_ROUTE_FETCH_HALTED', true);
+          const fallback = err.data && err.data.fallback;
+          if (fallback) {
+            return {
+              encodedPolyline: fallback.encodedPolyline || '',
+              mode: fallback.mode || 'haversine_fallback',
+              distanceText: fallback.distanceText || '',
+              durationText: fallback.durationText || '',
+            };
+          }
+        }
+        return null;
+      }
+    },
     async estimateRide({ commit }, payload) {
       const res = await apiRequest('/bookings/estimate', {
         method: 'POST',
         body: payload,
       });
       commit('SET_ESTIMATE', res);
+      if (
+        res &&
+        res.encodedPolyline &&
+        payload &&
+        Number.isFinite(Number(payload.pickupLat)) &&
+        Number.isFinite(Number(payload.destinationLat))
+      ) {
+        const key = makeRouteKey(
+          payload.pickupLat,
+          payload.pickupLng,
+          payload.destinationLat,
+          payload.destinationLng
+        );
+        commit('CACHE_ROUTE', {
+          key,
+          data: {
+            encodedPolyline: res.encodedPolyline,
+            mode: res.routeMode || 'google_routes',
+            distanceText: res.distanceText,
+            durationText: res.durationText,
+          },
+        });
+      }
       return res;
     },
     async bookRide({ commit, dispatch }, payload) {
