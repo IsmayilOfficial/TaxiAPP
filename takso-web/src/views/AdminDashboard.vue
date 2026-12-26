@@ -427,16 +427,27 @@
 
         <!-- 10. REVIEWS -->
         <section v-if="activeSection === 'reviews'" class="tx-card">
-          <h2 style="margin: 0 0 16px;">Customer Reviews ({{ reviews.length }})</h2>
+          <h2 style="margin: 0 0 16px;">Post-Ride Ratings &amp; Feedback ({{ reviews.length }})</h2>
           <div class="tx-table-wrap">
             <table class="tx-table">
-              <thead><tr><th>Rider</th><th>Driver</th><th>Score</th><th>Comment</th><th>Date</th></tr></thead>
+              <thead><tr><th>Trip</th><th>Direction</th><th>Rider</th><th>Driver</th><th>Score</th><th>Tags &amp; Comment</th><th>Date</th></tr></thead>
               <tbody>
                 <tr v-for="r in reviews" :key="r.id">
+                  <td class="tx-mono">{{ r.bookingCode || `#${r.bookingId}` }}</td>
+                  <td>
+                    <span class="tx-status-tag" :class="r.raterRole === 'driver' ? 'tx-status-tag--warning' : 'tx-status-tag--success'">
+                      {{ r.raterRole === 'driver' ? 'Driver → Rider' : 'Rider → Driver' }}
+                    </span>
+                  </td>
                   <td>{{ r.customerName }}</td>
                   <td>{{ r.driverName }}</td>
                   <td class="tx-mono" style="color: var(--tx-accent);">{{ r.score }}/5 ★</td>
-                  <td>{{ r.comment || '—' }}</td>
+                  <td>
+                    <div v-if="r.tags && r.tags.length" class="tx-muted" style="font-size: 12px;">
+                      {{ r.tags.join(' · ') }}
+                    </div>
+                    <div>{{ r.comment || '—' }}</div>
+                  </td>
                   <td class="tx-mono" style="font-size: 12px;">{{ new Date(r.createdAt).toLocaleDateString() }}</td>
                 </tr>
               </tbody>

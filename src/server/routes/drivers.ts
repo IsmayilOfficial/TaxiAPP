@@ -1,9 +1,10 @@
 import express from 'express';
 import { and, desc, eq, inArray } from 'drizzle-orm';
 import { db } from '../../db/index.ts';
-import { bookings, driverProfiles, transactions, users, vehicles } from '../../db/schema.ts';
+import { bookings, driverProfiles, driverPayouts, ratings, transactions, users, vehicles } from '../../db/schema.ts';
 import { requireAuth, requireRole, type AuthRequest } from '../middleware/auth.ts';
 import { emitDriverLocation, getIO } from '../services/realtime.ts';
+import { serializeRatingRow } from './bookings.ts';
 
 const router = express.Router();
 
@@ -278,12 +279,32 @@ router.get('/driver/dashboard', requireAuth, requireRole('driver'), async (req: 
         : [];
     const custMap = new Map(customers.map((c) => [c.id, c]));
 
+    const driverBookingIds = driverBookings.map((b) => b.id);
+    const bookingRatings =
+      driverBookingIds.length > 0
+        ? await db.select().from(ratings).where(inArray(ratings.bookingId, driverBookingIds))
+        : [];
+    const custRatingMap = new Map<number, ReturnType<typeof serializeRatingRow>>();
+    const drvRatingMap = new Map<number, ReturnType<typeof serializeRatingRow>>();
+    for (const r of bookingRatings) {
+      const serialized = serializeRatingRow(r);
+      if (r.raterRole === 'driver') {
+        drvRatingMap.set(r.bookingId, serialized);
+      } else {
+        custRatingMap.set(r.bookingId, serialized);
+      }
+    }
+
     const enrichedBookings = driverBookings.map((b) => {
       const c = custMap.get(b.customerId);
       return {
         ...b,
         customerName: c ? c.fullName : 'Rider',
         customerPhone: c ? c.mobileNumber : '',
+        customerAverageRating: c ? c.customerAverageRating : 5.0,
+        customerRatingCount: c ? c.customerRatingCount : 0,
+        rating: custRatingMap.get(b.id) || null,
+        driverRating: drvRatingMap.get(b.id) || null,
       };
     });
 
@@ -298,6 +319,9 @@ router.get('/driver/dashboard', requireAuth, requireRole('driver'), async (req: 
     const pendingCashConfirmations = enrichedBookings.filter(
       (b) => b.status === 'COMPLETED' && b.paymentMethod === 'cash' && b.paymentStatus === 'pending'
     );
+    const pendingPassengerRatings = enrichedBookings
+      .filter((b) => b.status === 'COMPLETED' && !b.driverRating)
+      .slice(0, 6);
 
     const earningTx = await db
       .select()
@@ -346,6 +370,7 @@ router.get('/driver/dashboard', requireAuth, requireRole('driver'), async (req: 
       incomingRequests,
       activeRide,
       pendingCashConfirmations,
+      pendingPassengerRatings,
       recentRides: enrichedBookings.slice(0, 12),
     });
   } catch (err) {
@@ -492,4 +517,102 @@ router.patch('/driver/vehicle', requireAuth, requireRole('driver'), async (req: 
   }
 });
 
+router.get('/driver/earnings', requireAuth, requireRole('driver'), async (req: AuthRequest, res) => {
+  try {
+    const driverId = req.currentUser!.id;
+    const completedRides = await db
+      .select()
+      .from(bookings)
+      .where(and(eq(bookings.driverId, driverId), eq(bookings.status, 'COMPLETED')))
+      .orderBy(desc(bookings.createdAt));
+
+    let totalGross = 0;
+    let totalTips = 0;
+    let cashCollected = 0;
+    let walletFares = 0;
+
+    const shiftRides = completedRides.map((b) => {
+      const fare = Number(b.finalFare || b.estimatedFare);
+      totalGross += fare;
+      if (b.paymentMethod === 'cash') {
+        cashCollected += fare;
+      } else {
+        walletFares += fare;
+      }
+      return {
+        id: b.id,
+        bookingCode: b.bookingCode,
+        pickupAddress: b.pickupAddress,
+        destinationAddress: b.destinationAddress,
+        fare,
+        paymentMethod: b.paymentMethod,
+        completedAt: b.updatedAt,
+      };
+    });
+
+    const commission = Number((totalGross * 0.15).toFixed(2));
+    const netPayout = Number((totalGross - commission).toFixed(2));
+
+    const payouts = await db
+      .select()
+      .from(driverPayouts)
+      .where(eq(driverPayouts.driverId, driverId))
+      .orderBy(desc(driverPayouts.createdAt));
+
+    res.json({
+      summary: {
+        totalRides: completedRides.length,
+        totalGross: Number(totalGross.toFixed(2)),
+        platformCommission: commission,
+        netPayout,
+        cashCollected: Number(cashCollected.toFixed(2)),
+        walletFares: Number(walletFares.toFixed(2)),
+      },
+      rides: shiftRides,
+      payouts,
+    });
+  } catch (err) {
+    console.error('Fetch driver earnings error:', err);
+    res.status(500).json({ error: 'Unable to fetch shift earnings' });
+  }
+});
+
+router.post('/driver/payouts', requireAuth, requireRole('driver'), async (req: AuthRequest, res) => {
+  try {
+    const driverId = req.currentUser!.id;
+    const { amount, bankAccount } = req.body || {};
+    const payoutAmount = Number(amount);
+    const bank = String(bankAccount || '').trim();
+
+    if (!payoutAmount || payoutAmount <= 0) {
+      res.status(400).json({ error: 'Valid payout amount is required' });
+      return;
+    }
+
+    if (!bank) {
+      res.status(400).json({ error: 'Bank account number (IBAN) is required' });
+      return;
+    }
+
+    const [payout] = await db
+      .insert(driverPayouts)
+      .values({
+        driverId,
+        amount: payoutAmount,
+        currency: 'EUR',
+        status: 'processed',
+        bankAccount: bank,
+        payoutRef: `PAYOUT-${Date.now().toString().slice(-6)}`,
+        processedAt: new Date(),
+      })
+      .returning();
+
+    res.status(201).json({ data: payout });
+  } catch (err) {
+    console.error('Request payout error:', err);
+    res.status(500).json({ error: 'Unable to process payout request' });
+  }
+});
+
 export default router;
+

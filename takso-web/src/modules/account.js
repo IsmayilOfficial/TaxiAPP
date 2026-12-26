@@ -53,6 +53,9 @@ function attachRealtime(token, dispatch, commit) {
     onNotification: (notif) => {
       dispatch('notification/receiveRealtimeNotification', notif, { root: true });
     },
+    onSosAlert: (alert) => {
+      dispatch('booking/handleRealtimeSosAlert', alert, { root: true });
+    },
   });
 }
 

@@ -22,6 +22,7 @@ export default {
       vehicleCategory: 'Economy',
     },
     estimate: null,
+    activeSosAlert: null,
   },
   getters: {
     activeBooking: (state) => state.activeBooking,
@@ -30,10 +31,14 @@ export default {
     routeCache: (state) => state.routeCache,
     draftTrip: (state) => state.draftTrip,
     estimate: (state) => state.estimate,
+    activeSosAlert: (state) => state.activeSosAlert,
   },
   mutations: {
     SET_ACTIVE_BOOKING(state, booking) {
       state.activeBooking = booking;
+    },
+    SET_ACTIVE_SOS_ALERT(state, alert) {
+      state.activeSosAlert = alert;
     },
     SET_DRIVER_LIST(state, list) {
       state.driverList = Array.isArray(list) ? list : [];
@@ -227,6 +232,51 @@ export default {
         body: { rate: payload },
       });
     },
+    async submitRideFeedback({ state, commit, dispatch }, { bookingId, score, tags, comment }) {
+      const res = await apiRequest(`/bookings/${bookingId}/rate`, {
+        method: 'POST',
+        body: {
+          score,
+          tags: Array.isArray(tags) ? tags : [],
+          comment: comment || '',
+        },
+      });
+      if (res && res.booking && state.activeBooking && state.activeBooking.id === res.booking.id) {
+        commit('SET_ACTIVE_BOOKING', res.booking);
+      }
+      dispatch('refreshProfile', null, { root: true });
+      return res;
+    },
+    async triggerSos(_ctx, { bookingId, latitude, longitude, address, notes }) {
+      return apiRequest(`/bookings/${bookingId}/sos`, {
+        method: 'POST',
+        body: { latitude, longitude, address, notes },
+      });
+    },
+    async fetchBookingSos(_ctx, bookingId) {
+      return apiRequest(`/bookings/${bookingId}/sos`);
+    },
+    async resolveSos(_ctx, bookingId) {
+      return apiRequest(`/bookings/${bookingId}/sos/resolve`, {
+        method: 'POST',
+      });
+    },
+    async fetchEmergencyContacts() {
+      const res = await apiRequest('/users/emergency-contacts');
+      return res.data || [];
+    },
+    async addEmergencyContact(_ctx, contact) {
+      const res = await apiRequest('/users/emergency-contacts', {
+        method: 'POST',
+        body: contact,
+      });
+      return res.data;
+    },
+    async deleteEmergencyContact(_ctx, id) {
+      return apiRequest(`/users/emergency-contacts/${id}`, {
+        method: 'DELETE',
+      });
+    },
     handleRealtimeUpdate({ state, commit, dispatch }, booking) {
       if (!booking) return;
       if (state.activeBooking && state.activeBooking.id === booking.id) {
@@ -234,6 +284,25 @@ export default {
       }
       if (booking.status === 'COMPLETED') {
         dispatch('refreshProfile', null, { root: true });
+      }
+    },
+    handleRealtimeSosAlert({ state, commit, dispatch }, alert) {
+      if (!alert) return;
+      if (state.activeBooking && state.activeBooking.id === alert.bookingId) {
+        if (alert.status === 'ACTIVE') {
+          commit('SET_ACTIVE_SOS_ALERT', alert);
+          dispatch(
+            'notification/pushToast',
+            {
+              title: `URGENT SOS · Ride ${alert.bookingCode || ''}`,
+              message: `Emergency protocol active at [${Number(alert.latitude).toFixed(4)}, ${Number(alert.longitude).toFixed(4)}].`,
+              variant: 'error',
+            },
+            { root: true }
+          );
+        } else {
+          commit('SET_ACTIVE_SOS_ALERT', null);
+        }
       }
     },
   },

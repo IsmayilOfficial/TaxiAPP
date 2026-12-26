@@ -141,6 +141,61 @@
         </div>
       </div>
     </div>
+
+    <!-- Trusted Emergency Contacts (SOS) -->
+    <div class="tx-card" style="margin-top: 20px;">
+      <div style="display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 14px; flex-wrap: wrap; gap: 8px;">
+        <div>
+          <h3 style="margin: 0;">Emergency Contacts (SOS)</h3>
+          <div class="tx-muted" style="font-size: 13px; margin-top: 2px;">
+            Trusted contacts notified with your live GPS coordinates when SOS is triggered on an active ride.
+          </div>
+        </div>
+      </div>
+
+      <div class="tx-grid-4" style="margin-bottom: 16px; align-items: end;">
+        <div>
+          <label class="tx-label">Full Name</label>
+          <input v-model.trim="newContactName" type="text" class="tx-input" placeholder="e.g. Helena Tammsaar" />
+        </div>
+        <div>
+          <label class="tx-label">Phone Number</label>
+          <input v-model.trim="newContactPhone" type="tel" class="tx-input" placeholder="+372 555 1234" />
+        </div>
+        <div>
+          <label class="tx-label">Relationship</label>
+          <select v-model="newContactRel" class="tx-select">
+            <option value="Family">Family</option>
+            <option value="Spouse">Spouse</option>
+            <option value="Friend">Friend</option>
+            <option value="Colleague">Colleague</option>
+          </select>
+        </div>
+        <button
+          type="button"
+          class="tx-btn tx-btn-primary"
+          :disabled="!newContactName || !newContactPhone"
+          @click="addEmergencyContact"
+        >
+          Add Contact
+        </button>
+      </div>
+
+      <div v-if="emergencyContactsList.length === 0" class="tx-empty">
+        No emergency contacts registered yet. Add at least one contact to receive live location alerts if SOS is triggered.
+      </div>
+      <div v-else class="tx-grid-3">
+        <div v-for="c in emergencyContactsList" :key="c.id" class="tx-surface-sub" style="padding: 12px 14px; display: flex; justify-content: space-between; align-items: center; gap: 10px;">
+          <div>
+            <div style="font-weight: 700;">{{ c.name }} <span class="tx-muted" style="font-size: 12px;">({{ c.relationship }})</span></div>
+            <div class="tx-mono tx-muted" style="font-size: 12.5px;">{{ c.phone }}</div>
+          </div>
+          <button type="button" class="tx-btn tx-btn-danger tx-btn-sm" @click="removeEmergencyContact(c.id)">
+            Remove
+          </button>
+        </div>
+      </div>
+    </div>
   </div>
 </template>
 
@@ -169,6 +224,10 @@ export default {
       newLocAddress: '',
       newLocLat: 58.378,
       newLocLng: 26.729,
+      emergencyContactsList: [],
+      newContactName: '',
+      newContactPhone: '',
+      newContactRel: 'Family',
     };
   },
   computed: {
@@ -182,10 +241,11 @@ export default {
   methods: {
     async loadProfileData() {
       try {
-        const [me, pay, locs] = await Promise.all([
+        const [me, pay, locs, contacts] = await Promise.all([
           apiRequest('/my_users'),
           apiRequest('/payments/summary'),
           apiRequest('/users/saved-locations'),
+          this.$store.dispatch('booking/fetchEmergencyContacts'),
         ]);
         this.fullName = me.fullName;
         this.email = me.email;
@@ -195,6 +255,7 @@ export default {
         this.notificationsEnabled = me.notificationsEnabled;
         this.paymentMethods = pay.methods || [];
         this.savedLocations = locs.data || [];
+        this.emergencyContactsList = contacts || [];
       } catch (err) {
         this.$store.dispatch('notification/pushToast', { title: 'Error', message: err.message, variant: 'error' });
       }
@@ -272,6 +333,48 @@ export default {
     async removeSavedLocation(id) {
       await apiRequest(`/users/saved-locations/${id}`, { method: 'DELETE' });
       await this.loadProfileData();
+    },
+    async addEmergencyContact() {
+      if (!this.newContactName || !this.newContactPhone) return;
+      try {
+        await this.$store.dispatch('booking/addEmergencyContact', {
+          name: this.newContactName,
+          phone: this.newContactPhone,
+          relationship: this.newContactRel,
+        });
+        this.newContactName = '';
+        this.newContactPhone = '';
+        this.newContactRel = 'Family';
+        await this.loadProfileData();
+        this.$store.dispatch('notification/pushToast', {
+          title: 'Contact Saved',
+          message: 'Emergency contact added to your profile.',
+          variant: 'success',
+        });
+      } catch (err) {
+        this.$store.dispatch('notification/pushToast', {
+          title: 'Error',
+          message: err.message,
+          variant: 'error',
+        });
+      }
+    },
+    async removeEmergencyContact(id) {
+      try {
+        await this.$store.dispatch('booking/deleteEmergencyContact', id);
+        await this.loadProfileData();
+        this.$store.dispatch('notification/pushToast', {
+          title: 'Contact Removed',
+          message: 'Emergency contact has been deleted.',
+          variant: 'info',
+        });
+      } catch (err) {
+        this.$store.dispatch('notification/pushToast', {
+          title: 'Error',
+          message: err.message,
+          variant: 'error',
+        });
+      }
     },
   },
 };

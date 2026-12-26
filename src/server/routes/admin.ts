@@ -9,12 +9,14 @@ import {
   payments,
   promotions,
   ratings,
+  sosAlerts,
   transactions,
   users,
   vehicles,
 } from '../../db/schema.ts';
 import { recordAuditLog, requireAuth, requireRole, type AuthRequest } from '../middleware/auth.ts';
 import { emitBookingUpdate, emitNotification } from '../services/realtime.ts';
+import { parseRatingTags } from './bookings.ts';
 
 const router = express.Router();
 
@@ -425,10 +427,14 @@ router.get('/admin/reviews', async (_req, res) => {
   try {
     const rows = await db.select().from(ratings).orderBy(desc(ratings.createdAt));
     const allUsers = await db.select().from(users);
+    const allBookings = await db.select().from(bookings);
     const uMap = new Map(allUsers.map((u) => [u.id, u]));
+    const bMap = new Map(allBookings.map((b) => [b.id, b]));
     res.json({
       data: rows.map((r) => ({
         ...r,
+        tags: parseRatingTags(r.tags),
+        bookingCode: bMap.get(r.bookingId)?.bookingCode || `#${r.bookingId}`,
         customerName: uMap.get(r.customerId)?.fullName || 'Rider',
         driverName: uMap.get(r.driverId)?.fullName || 'Driver',
       })),
@@ -528,6 +534,33 @@ router.get('/admin/reports/export', async (req: AuthRequest, res) => {
   } catch (err) {
     console.error('Export report error:', err);
     res.status(500).json({ error: 'Unable to export CSV report' });
+  }
+});
+
+router.get('/admin/sos-alerts', async (_req, res) => {
+  try {
+    const alerts = await db.select().from(sosAlerts).orderBy(desc(sosAlerts.createdAt)).limit(50);
+    const allUsers = await db.select().from(users);
+    const allBookings = await db.select().from(bookings);
+    const uMap = new Map(allUsers.map((u) => [u.id, u]));
+    const bMap = new Map(allBookings.map((b) => [b.id, b]));
+    res.json({
+      data: alerts.map((a) => {
+        const u = uMap.get(a.userId);
+        const b = bMap.get(a.bookingId);
+        return {
+          ...a,
+          userName: u ? u.fullName : 'User',
+          userPhone: u ? u.mobileNumber : '',
+          bookingCode: b ? b.bookingCode : `#${a.bookingId}`,
+          pickupAddress: b ? b.pickupAddress : '',
+          destinationAddress: b ? b.destinationAddress : '',
+        };
+      }),
+    });
+  } catch (err) {
+    console.error('Admin SOS alerts error:', err);
+    res.status(500).json({ error: 'Unable to load SOS alerts' });
   }
 });
 

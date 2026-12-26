@@ -4,6 +4,7 @@ import { db } from '../../db/index.ts';
 import {
   bookings,
   driverProfiles,
+  emergencyContacts,
   notifications,
   payments,
   promotions,
@@ -405,6 +406,17 @@ async function runSeed(): Promise<void> {
       title: 'Driver Verification Approved',
       message: 'Your Polestar 2 Long Range is active and ready for Economy & Comfort dispatches.',
       type: 'driver',
+    },
+  ]);
+
+  // 7. Seed Initial Emergency Contact for Customer
+  await db.insert(emergencyContacts).values([
+    {
+      userId: customer.id,
+      name: 'Helena Tammsaar',
+      phone: '+372 5551 2345',
+      relationship: 'Family / Spouse',
+      notifyOnSos: true,
     },
   ]);
 }

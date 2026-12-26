@@ -171,7 +171,19 @@
                   </span>
                 </td>
                 <td class="tx-num">€{{ Number(t.finalFare || t.estimatedFare || 0).toFixed(2) }}</td>
-                <td style="text-align: right;">
+                <td style="text-align: right; white-space: nowrap;">
+                  <button
+                    v-if="t.status === 'COMPLETED' && !t.rating && t.driver"
+                    type="button"
+                    class="tx-btn tx-btn-primary tx-btn-sm"
+                    style="margin-right: 6px;"
+                    @click="feedbackBooking = t"
+                  >
+                    Rate
+                  </button>
+                  <span v-else-if="t.rating" class="tx-mono" style="font-size: 12px; color: var(--tx-accent); margin-right: 8px;">
+                    {{ t.rating.score }}/5 ★
+                  </span>
                   <router-link :to="`/tracking/${t.id}`" class="tx-btn tx-btn-ghost tx-btn-sm">Inspect</router-link>
                 </td>
               </tr>
@@ -180,18 +192,29 @@
         </div>
       </div>
     </template>
+
+    <post-ride-feedback-modal
+      :visible="Boolean(feedbackBooking)"
+      :booking="feedbackBooking"
+      role="customer"
+      @close="feedbackBooking = null"
+      @submitted="onFeedbackSubmitted"
+    />
   </div>
 </template>
 
 <script>
 import { apiRequest } from '../services/api';
+import PostRideFeedbackModal from '../components/PostRideFeedbackModal.vue';
 
 export default {
   name: 'CustomerDashboardPage',
+  components: { PostRideFeedbackModal },
   data() {
     return {
       dash: null,
       loading: true,
+      feedbackBooking: null,
     };
   },
   mounted() {
@@ -228,6 +251,10 @@ export default {
       if (status === 'COMPLETED') return 'tx-status-tag--success';
       if (status === 'CANCELLED' || status === 'REJECTED') return 'tx-status-tag--error';
       return 'tx-status-tag--warning';
+    },
+    async onFeedbackSubmitted() {
+      this.feedbackBooking = null;
+      await this.loadDashboard();
     },
   },
 };

@@ -15,15 +15,54 @@
       <!-- Left Telemetry & Driver Details -->
       <div style="display: flex; flex-direction: column; gap: 18px;">
         <div class="tx-card tx-card-elevated">
-          <div style="display: flex; justify-content: space-between; align-items: center;">
+          <div style="display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap;">
             <div>
               <div class="tx-kicker">DISPATCH {{ booking.bookingCode }}</div>
               <h1 style="font-size: 24px; margin: 4px 0 0;">
                 {{ booking.status.replace(/_/g, ' ') }}
               </h1>
             </div>
-            <span class="tx-status-tag" :class="statusTagClass">
-              {{ booking.vehicleCategory }}
+            <div style="display: flex; align-items: center; gap: 8px;">
+              <button
+                v-if="isActiveRide"
+                type="button"
+                class="tx-btn tx-btn-primary tx-btn-sm"
+                title="In-App Trip Chat"
+                @click="chatModalOpen = true"
+              >
+                <i class="material-icons" style="font-size: 16px;">chat</i>
+                Chat
+              </button>
+              <button
+                v-if="isActiveRide"
+                type="button"
+                class="tx-btn tx-btn-danger tx-btn-sm tx-sos-btn"
+                :class="{ 'is-pulsing': Boolean(activeSosAlert) }"
+                title="SOS Emergency Assistance"
+                @click="sosModalOpen = true"
+              >
+                <i class="material-icons" style="font-size: 16px;">emergency</i>
+                {{ activeSosAlert ? 'SOS ACTIVE' : 'SOS' }}
+              </button>
+              <span class="tx-status-tag" :class="statusTagClass">
+                {{ booking.vehicleCategory }}
+              </span>
+            </div>
+          </div>
+
+          <!-- Active SOS Emergency Banner -->
+          <div v-if="activeSosAlert" class="tx-sos-banner" role="alert" @click="sosModalOpen = true">
+            <div style="display: flex; align-items: center; gap: 10px;">
+              <i class="material-icons" style="font-size: 22px; color: #FFFFFF;">emergency</i>
+              <div>
+                <strong style="color: #FFFFFF;">EMERGENCY SOS ACTIVE:</strong>
+                <span style="color: #FFE5E7; margin-left: 4px; font-size: 12.5px;">
+                  Direct emergency dial (112) ready &amp; live GPS coordinates broadcasting.
+                </span>
+              </div>
+            </div>
+            <span class="tx-btn tx-btn-sm" style="background: rgba(0, 0, 0, 0.35); color: #FFFFFF; font-size: 11.5px;">
+              Manage SOS
             </span>
           </div>
 
@@ -84,6 +123,22 @@
             {{ liveTelemetryReceived ? 'Live driver GPS stream active via Socket.IO.' : 'Showing driver’s last reported dispatch coordinates (demo coordinates until driver device streams GPS).' }}
           </div>
 
+          <!-- Submitted Feedback Summary -->
+          <div v-if="booking.status === 'COMPLETED' && booking.rating" class="tx-surface-sub" style="padding: 12px 14px; margin-top: 14px;">
+            <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap;">
+              <span style="font-size: 13px; font-weight: 700;">Your Ride Feedback</span>
+              <span class="tx-mono" style="color: var(--tx-accent); font-weight: 700;">
+                {{ booking.rating.score }}/5 ★
+              </span>
+            </div>
+            <div v-if="booking.rating.tags && booking.rating.tags.length > 0" class="tx-muted" style="font-size: 12.5px; margin-top: 4px;">
+              {{ booking.rating.tags.join(' · ') }}
+            </div>
+            <div v-if="booking.rating.comment" style="font-size: 13px; margin-top: 4px;">
+              "{{ booking.rating.comment }}"
+            </div>
+          </div>
+
           <!-- Action Controls -->
           <div style="display: flex; gap: 10px; margin-top: 16px; flex-wrap: wrap;">
             <button
@@ -96,11 +151,22 @@
               {{ cancelling ? 'Cancelling...' : 'Cancel Ride' }}
             </button>
             <button
-              v-if="booking.status === 'COMPLETED' && !booking.rating"
+              v-if="isActiveRide"
+              type="button"
+              class="tx-btn tx-btn-danger"
+              :class="{ 'is-pulsing': Boolean(activeSosAlert) }"
+              @click="sosModalOpen = true"
+            >
+              <i class="material-icons" style="font-size: 18px;">emergency</i>
+              {{ activeSosAlert ? 'SOS Alert Active (112)' : 'SOS Emergency' }}
+            </button>
+            <button
+              v-if="canRateDriver"
               type="button"
               class="tx-btn tx-btn-primary"
               @click="ratingModalOpen = true"
             >
+              <i class="material-icons" style="font-size: 17px;">star</i>
               Rate Your Driver
             </button>
             <router-link to="/history" class="tx-btn tx-btn-secondary">
@@ -161,46 +227,46 @@
       </div>
     </div>
 
-    <!-- Rating Modal -->
-    <div v-if="ratingModalOpen" class="tx-modal-backdrop" @click.self="ratingModalOpen = false">
-      <div class="tx-modal">
-        <h2 style="margin: 0 0 6px;">Rate Your Trip</h2>
-        <p class="tx-muted" style="font-size: 13.5px; margin: 0 0 16px;">
-          Share feedback for {{ booking && booking.driver ? booking.driver.fullName : 'your driver' }}.
-        </p>
+    <!-- Post-Ride Rating & Feedback Modal -->
+    <post-ride-feedback-modal
+      :visible="ratingModalOpen"
+      :booking="booking"
+      role="customer"
+      @close="dismissRatingModal"
+      @submitted="onFeedbackSubmitted"
+    />
 
-        <div style="display: flex; gap: 8px; margin-bottom: 16px;">
-          <button
-            v-for="s in [1, 2, 3, 4, 5]"
-            :key="s"
-            type="button"
-            class="tx-btn"
-            :class="ratingScore >= s ? 'tx-btn-primary' : 'tx-btn-secondary'"
-            @click="ratingScore = s"
-          >
-            {{ s }} ★
-          </button>
-        </div>
+    <!-- SOS Emergency Dispatch Modal -->
+    <sos-emergency-modal
+      :visible="sosModalOpen"
+      :booking="booking"
+      :live-coords="driverLocation"
+      @close="sosModalOpen = false"
+      @sos-triggered="onSosTriggered"
+      @sos-resolved="activeSosAlert = null"
+    />
 
-        <label class="tx-label">Review Comment</label>
-        <textarea v-model="ratingComment" rows="3" class="tx-textarea" placeholder="Smooth ride, clean cabin..." />
-
-        <div style="display: flex; justify-content: flex-end; gap: 10px; margin-top: 18px;">
-          <button type="button" class="tx-btn tx-btn-ghost" @click="ratingModalOpen = false">Close</button>
-          <button type="button" class="tx-btn tx-btn-primary" @click="submitRating">Submit Rating</button>
-        </div>
-      </div>
-    </div>
+    <!-- In-App Trip Chat Modal -->
+    <chat-modal
+      v-if="booking"
+      v-model="chatModalOpen"
+      :booking-id="booking.id"
+      :peer-name="booking.driver ? booking.driver.fullName : 'Driver'"
+      :current-user="$store.getters['user'] || { id: booking.customerId }"
+    />
   </div>
 </template>
 
 <script>
 import InteractiveRouteMap from '../components/InteractiveRouteMap.vue';
+import PostRideFeedbackModal from '../components/PostRideFeedbackModal.vue';
+import SosEmergencyModal from '../components/SosEmergencyModal.vue';
+import ChatModal from '../components/ChatModal.vue';
 import { joinBookingRoom, leaveBookingRoom } from '../services/realtime';
 
 export default {
   name: 'LiveTrackingPage',
-  components: { InteractiveRouteMap },
+  components: { InteractiveRouteMap, PostRideFeedbackModal, SosEmergencyModal, ChatModal },
   data() {
     return {
       loading: true,
@@ -209,8 +275,10 @@ export default {
       routePolyline: '',
       lastRouteKey: '',
       ratingModalOpen: false,
-      ratingScore: 5,
-      ratingComment: '',
+      sosModalOpen: false,
+      chatModalOpen: false,
+      activeSosAlert: null,
+      dismissedBookingId: null,
       lifecycleSteps: [
         { key: 'REQUESTED', label: 'Requested' },
         { key: 'MATCHING', label: 'Matching' },
@@ -250,12 +318,30 @@ export default {
       if (!this.booking) return 0;
       return this.lifecycleSteps.findIndex((s) => s.key === this.booking.status);
     },
+    isActiveRide() {
+      return Boolean(
+        this.booking &&
+          ['REQUESTED', 'MATCHING', 'ACCEPTED', 'DRIVER_ARRIVING', 'DRIVER_ARRIVED', 'IN_PROGRESS'].includes(
+            this.booking.status
+          )
+      );
+    },
     canCancel() {
       return (
         this.booking &&
         ['REQUESTED', 'MATCHING', 'ACCEPTED', 'DRIVER_ARRIVING', 'DRIVER_ARRIVED'].includes(
           this.booking.status
         )
+      );
+    },
+    canRateDriver() {
+      const me = this.$store.getters.userProfile;
+      return Boolean(
+        this.booking &&
+          this.booking.status === 'COMPLETED' &&
+          !this.booking.rating &&
+          this.booking.driver &&
+          (!me || me.id === this.booking.customerId)
       );
     },
     statusTagClass() {
@@ -284,15 +370,33 @@ export default {
     },
     booking: {
       deep: true,
-      handler(val) {
+      handler(val, oldVal) {
         if (val) {
           this.ensureRoutePolyline(val);
+          if (
+            oldVal &&
+            oldVal.id === val.id &&
+            oldVal.status !== 'COMPLETED' &&
+            val.status === 'COMPLETED' &&
+            !val.rating &&
+            this.canRateDriver &&
+            this.dismissedBookingId !== val.id
+          ) {
+            this.ratingModalOpen = true;
+          }
         }
       },
     },
     '$route.params.id'(newId, oldId) {
       if (oldId) leaveBookingRoom(oldId);
       if (newId !== oldId) this.loadBooking();
+    },
+    '$store.state.booking.activeSosAlert'(newAlert) {
+      if (newAlert && this.booking && newAlert.bookingId === this.booking.id) {
+        this.activeSosAlert = newAlert;
+      } else if (!newAlert) {
+        this.activeSosAlert = null;
+      }
     },
   },
   async mounted() {
@@ -329,6 +433,16 @@ export default {
         if (b && b.id) {
           joinBookingRoom(b.id);
           await this.ensureRoutePolyline(b);
+          try {
+            const sosRes = await this.$store.dispatch('booking/fetchBookingSos', b.id);
+            if (sosRes && sosRes.alert && sosRes.alert.status === 'ACTIVE') {
+              this.activeSosAlert = sosRes.alert;
+            } else {
+              this.activeSosAlert = null;
+            }
+          } catch {
+            // Ignore if no alert
+          }
         }
       } catch (err) {
         this.$store.dispatch('notification/pushToast', {
@@ -358,29 +472,18 @@ export default {
         this.cancelling = false;
       }
     },
-    async submitRating() {
-      if (!this.booking || !this.booking.driver) return;
-      try {
-        await this.$store.dispatch('booking/rateDriver', {
-          booking_id: this.booking.id,
-          driver_id: this.booking.driver.id,
-          customer_rating: this.ratingScore,
-          comment: this.ratingComment,
-        });
-        this.ratingModalOpen = false;
-        await this.loadBooking();
-        this.$store.dispatch('notification/pushToast', {
-          title: 'Thank You',
-          message: 'Your driver review has been recorded.',
-          variant: 'success',
-        });
-      } catch (err) {
-        this.$store.dispatch('notification/pushToast', {
-          title: 'Rating Error',
-          message: err.message,
-          variant: 'error',
-        });
+    dismissRatingModal() {
+      if (this.booking) {
+        this.dismissedBookingId = this.booking.id;
       }
+      this.ratingModalOpen = false;
+    },
+    async onFeedbackSubmitted() {
+      this.ratingModalOpen = false;
+      await this.loadBooking();
+    },
+    onSosTriggered(res) {
+      this.activeSosAlert = (res && res.alert) || null;
     },
   },
 };
@@ -448,5 +551,45 @@ export default {
   border-color: rgba(32, 201, 151, 0.45);
   background: rgba(32, 201, 151, 0.09);
   color: var(--tx-success);
+}
+.tx-sos-btn {
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  background: rgba(255, 92, 104, 0.18);
+  border-color: rgba(255, 92, 104, 0.5);
+}
+.tx-sos-btn:hover {
+  background: var(--tx-error);
+  color: #FFFFFF;
+}
+.tx-sos-btn.is-pulsing,
+.tx-btn-danger.is-pulsing {
+  background: var(--tx-error);
+  color: #FFFFFF;
+  box-shadow: 0 0 14px rgba(255, 92, 104, 0.6);
+  animation: txSosPulse 1.4s infinite;
+}
+@keyframes txSosPulse {
+  0% { transform: scale(1); }
+  50% { transform: scale(1.04); }
+  100% { transform: scale(1); }
+}
+.tx-sos-banner {
+  margin-top: 14px;
+  padding: 11px 14px;
+  border-radius: 12px;
+  background: #B91C1C;
+  color: #FFFFFF;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  cursor: pointer;
+  box-shadow: 0 4px 18px rgba(185, 28, 28, 0.35);
+  transition: transform 160ms ease, opacity 160ms ease;
+}
+.tx-sos-banner:hover {
+  opacity: 0.95;
+  transform: translateY(-1px);
 }
 </style>

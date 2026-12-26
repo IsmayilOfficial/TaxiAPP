@@ -7,6 +7,7 @@ import {
   serial,
   text,
   timestamp,
+  uniqueIndex,
 } from 'drizzle-orm/pg-core';
 
 export const users = pgTable('users', {
@@ -20,6 +21,8 @@ export const users = pgTable('users', {
   roleId: integer('role_id').notNull().default(1), // 1=Customer, 2=Driver, 3=Admin, 4=Operator
   role: text('role').notNull().default('customer'),
   walletBalance: doublePrecision('wallet_balance').notNull().default(25.0),
+  customerAverageRating: doublePrecision('customer_average_rating').notNull().default(5.0),
+  customerRatingCount: integer('customer_rating_count').notNull().default(0),
   privacyShareLocation: boolean('privacy_share_location').notNull().default(true),
   notificationsEnabled: boolean('notifications_enabled').notNull().default(true),
   createdAt: timestamp('created_at').defaultNow().notNull(),
@@ -125,22 +128,29 @@ export const transactions = pgTable('transactions', {
   createdAt: timestamp('created_at').defaultNow().notNull(),
 });
 
-export const ratings = pgTable('ratings', {
-  id: serial('id').primaryKey(),
-  bookingId: integer('booking_id')
-    .references(() => bookings.id, { onDelete: 'cascade' })
-    .notNull()
-    .unique(),
-  customerId: integer('customer_id')
-    .references(() => users.id)
-    .notNull(),
-  driverId: integer('driver_id')
-    .references(() => users.id)
-    .notNull(),
-  score: integer('score').notNull(),
-  comment: text('comment').default(''),
-  createdAt: timestamp('created_at').defaultNow().notNull(),
-});
+export const ratings = pgTable(
+  'ratings',
+  {
+    id: serial('id').primaryKey(),
+    bookingId: integer('booking_id')
+      .references(() => bookings.id, { onDelete: 'cascade' })
+      .notNull(),
+    customerId: integer('customer_id')
+      .references(() => users.id)
+      .notNull(),
+    driverId: integer('driver_id')
+      .references(() => users.id)
+      .notNull(),
+    raterRole: text('rater_role').notNull().default('customer'), // customer | driver
+    score: integer('score').notNull(),
+    tags: text('tags').notNull().default('[]'),
+    comment: text('comment').default(''),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (table) => ({
+    bookingRaterUnique: uniqueIndex('ratings_booking_rater_idx').on(table.bookingId, table.raterRole),
+  })
+);
 
 export const notifications = pgTable('notifications', {
   id: serial('id').primaryKey(),
@@ -179,6 +189,38 @@ export const promotions = pgTable('promotions', {
   createdAt: timestamp('created_at').defaultNow().notNull(),
 });
 
+export const emergencyContacts = pgTable('emergency_contacts', {
+  id: serial('id').primaryKey(),
+  userId: integer('user_id')
+    .references(() => users.id, { onDelete: 'cascade' })
+    .notNull(),
+  name: text('name').notNull(),
+  phone: text('phone').notNull(),
+  relationship: text('relationship').notNull().default('Family'),
+  notifyOnSos: boolean('notify_on_sos').notNull().default(true),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+export const sosAlerts = pgTable('sos_alerts', {
+  id: serial('id').primaryKey(),
+  bookingId: integer('booking_id')
+    .references(() => bookings.id, { onDelete: 'cascade' })
+    .notNull(),
+  userId: integer('user_id')
+    .references(() => users.id, { onDelete: 'cascade' })
+    .notNull(),
+  role: text('role').notNull().default('customer'), // customer | driver
+  status: text('status').notNull().default('ACTIVE'), // ACTIVE | RESOLVED | FALSE_ALARM
+  latitude: doublePrecision('latitude').notNull(),
+  longitude: doublePrecision('longitude').notNull(),
+  currentAddress: text('current_address').default(''),
+  emergencyNumber: text('emergency_number').notNull().default('112'),
+  contactsNotifiedCount: integer('contacts_notified_count').notNull().default(0),
+  notes: text('notes').default(''),
+  resolvedAt: timestamp('resolved_at'),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
 export const auditLogs = pgTable('audit_logs', {
   id: serial('id').primaryKey(),
   actorUserId: integer('actor_user_id').references(() => users.id, { onDelete: 'set null' }),
@@ -190,6 +232,34 @@ export const auditLogs = pgTable('audit_logs', {
   createdAt: timestamp('created_at').defaultNow().notNull(),
 });
 
+export const chatMessages = pgTable('chat_messages', {
+  id: serial('id').primaryKey(),
+  bookingId: integer('booking_id')
+    .references(() => bookings.id, { onDelete: 'cascade' })
+    .notNull(),
+  senderId: integer('sender_id')
+    .references(() => users.id, { onDelete: 'cascade' })
+    .notNull(),
+  message: text('message').notNull(),
+  isRead: boolean('is_read').notNull().default(false),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+export const driverPayouts = pgTable('driver_payouts', {
+  id: serial('id').primaryKey(),
+  driverId: integer('driver_id')
+    .references(() => users.id, { onDelete: 'cascade' })
+    .notNull(),
+  amount: doublePrecision('amount').notNull(),
+  currency: text('currency').notNull().default('EUR'),
+  status: text('status').notNull().default('pending'), // pending | processed | failed
+  bankAccount: text('bank_account').notNull(),
+  payoutRef: text('payout_ref').default(''),
+  processedAt: timestamp('processed_at'),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+
 export const usersRelations = relations(users, ({ one, many }) => ({
   driverProfile: one(driverProfiles, {
     fields: [users.id],
@@ -197,6 +267,7 @@ export const usersRelations = relations(users, ({ one, many }) => ({
   }),
   savedLocations: many(savedLocations),
   notifications: many(notifications),
+  emergencyContacts: many(emergencyContacts),
 }));
 
 export const driverProfilesRelations = relations(driverProfiles, ({ one, many }) => ({
@@ -205,4 +276,22 @@ export const driverProfilesRelations = relations(driverProfiles, ({ one, many })
     references: [users.id],
   }),
   vehicles: many(vehicles),
+}));
+
+export const emergencyContactsRelations = relations(emergencyContacts, ({ one }) => ({
+  user: one(users, {
+    fields: [emergencyContacts.userId],
+    references: [users.id],
+  }),
+}));
+
+export const sosAlertsRelations = relations(sosAlerts, ({ one }) => ({
+  booking: one(bookings, {
+    fields: [sosAlerts.bookingId],
+    references: [bookings.id],
+  }),
+  user: one(users, {
+    fields: [sosAlerts.userId],
+    references: [users.id],
+  }),
 }));

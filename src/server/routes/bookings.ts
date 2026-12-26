@@ -5,10 +5,12 @@ import { db } from '../../db/index.ts';
 import {
   bookings,
   driverProfiles,
+  emergencyContacts,
   notifications,
   payments,
   promotions,
   ratings,
+  sosAlerts,
   transactions,
   users,
   vehicles,
@@ -20,7 +22,7 @@ import {
   VEHICLE_CATEGORIES,
 } from '../utils/geo.ts';
 import { computeServerRoute } from '../services/routing.ts';
-import { emitBookingUpdate, emitDriverRequest, emitNotification } from '../services/realtime.ts';
+import { emitBookingUpdate, emitDriverRequest, emitNotification, emitSosAlert } from '../services/realtime.ts';
 
 const router = express.Router();
 
@@ -33,7 +35,41 @@ const ALLOWED_TRANSITIONS: Record<string, string[]> = {
   IN_PROGRESS: ['COMPLETED'],
 };
 
-async function hydrateBookings(rows: Array<typeof bookings.$inferSelect>) {
+export function parseRatingTags(raw: string | null | undefined): string[] {
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed)
+      ? parsed.filter((t): t is string => typeof t === 'string' && t.trim().length > 0)
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+export function serializeRatingRow(row: typeof ratings.$inferSelect) {
+  return {
+    ...row,
+    tags: parseRatingTags(row.tags),
+  };
+}
+
+function sanitizeFeedbackTags(rawTags: unknown): string[] {
+  if (!Array.isArray(rawTags)) return [];
+  const cleaned: string[] = [];
+  const seen = new Set<string>();
+  for (const item of rawTags) {
+    if (typeof item !== 'string') continue;
+    const tag = item.replace(/[\u0000-\u001F\u007F]/g, '').trim().slice(0, 36);
+    if (!tag || seen.has(tag)) continue;
+    seen.add(tag);
+    cleaned.push(tag);
+    if (cleaned.length >= 6) break;
+  }
+  return cleaned;
+}
+
+export async function hydrateBookings(rows: Array<typeof bookings.$inferSelect>) {
   if (rows.length === 0) return [];
   const userIds = Array.from(
     new Set(
@@ -65,19 +101,31 @@ async function hydrateBookings(rows: Array<typeof bookings.$inferSelect>) {
   const userMap = new Map(relatedUsers.map((u) => [u.id, u]));
   const profileMap = new Map(relatedProfiles.map((p) => [p.userId, p]));
   const vehicleMap = new Map(relatedVehicles.map((v) => [v.id, v]));
-  const ratingMap = new Map(relatedRatings.map((r) => [r.bookingId, r]));
+  const customerRatingMap = new Map<number, ReturnType<typeof serializeRatingRow>>();
+  const driverRatingMap = new Map<number, ReturnType<typeof serializeRatingRow>>();
+  for (const r of relatedRatings) {
+    const serialized = serializeRatingRow(r);
+    if (r.raterRole === 'driver') {
+      driverRatingMap.set(r.bookingId, serialized);
+    } else {
+      customerRatingMap.set(r.bookingId, serialized);
+    }
+  }
 
   return rows.map((b) => {
     const cust = userMap.get(b.customerId);
     const drv = b.driverId ? userMap.get(b.driverId) : null;
     const drvProf = b.driverId ? profileMap.get(b.driverId) : null;
     const veh = b.vehicleId ? vehicleMap.get(b.vehicleId) : null;
-    const rat = ratingMap.get(b.id) || null;
+    const rat = customerRatingMap.get(b.id) || null;
+    const drvRat = driverRatingMap.get(b.id) || null;
 
     return {
       ...b,
       customerName: cust ? cust.fullName : 'Rider',
       customerPhone: cust ? cust.mobileNumber : '',
+      customerAverageRating: cust ? cust.customerAverageRating : 5.0,
+      customerRatingCount: cust ? cust.customerRatingCount : 0,
       driver: drv
         ? {
             id: drv.id,
@@ -93,6 +141,7 @@ async function hydrateBookings(rows: Array<typeof bookings.$inferSelect>) {
         : null,
       vehicle: veh || null,
       rating: rat,
+      driverRating: drvRat,
     };
   });
 }
@@ -1017,6 +1066,7 @@ router.patch('/rate_driver', requireAuth, async (req: AuthRequest, res) => {
     const driverId = Number(rateParams.driver_id || rateParams.driverId);
     const score = Math.round(Number(rateParams.customer_rating ?? rateParams.score));
     const comment = String(rateParams.comment || '').trim().slice(0, 500);
+    const cleanTags = sanitizeFeedbackTags(rateParams.tags);
 
     if (Number.isNaN(score) || score < 1 || score > 5) {
       res.status(422).json({ error: 'Rating must be between 1 and 5' });
@@ -1026,6 +1076,7 @@ router.patch('/rate_driver', requireAuth, async (req: AuthRequest, res) => {
     const result = await db.transaction(async (tx) => {
       let targetDriverId = driverId;
       let targetBookingId = bookingId;
+      let targetBooking: typeof bookings.$inferSelect | null = null;
 
       if (targetBookingId) {
         const [b] = await tx.select().from(bookings).where(eq(bookings.id, targetBookingId)).limit(1);
@@ -1035,6 +1086,7 @@ router.patch('/rate_driver', requireAuth, async (req: AuthRequest, res) => {
         if (b.status !== 'COMPLETED') {
           return { status: 422 as const, error: 'Only completed rides can be rated' };
         }
+        targetBooking = b;
         if (b.driverId) targetDriverId = b.driverId;
       } else {
         const [latest] = await tx
@@ -1052,25 +1104,35 @@ router.patch('/rate_driver', requireAuth, async (req: AuthRequest, res) => {
         if (!latest) {
           return { status: 404 as const, error: 'Completed booking not found for this driver' };
         }
+        targetBooking = latest;
         targetBookingId = latest.id;
+      }
+
+      if (!targetDriverId) {
+        return { status: 422 as const, error: 'No driver assigned to this booking' };
       }
 
       const [existingRating] = await tx
         .select()
         .from(ratings)
-        .where(eq(ratings.bookingId, targetBookingId))
+        .where(and(eq(ratings.bookingId, targetBookingId), eq(ratings.raterRole, 'customer')))
         .limit(1);
       if (existingRating) {
         return { status: 409 as const, error: 'This ride has already been rated' };
       }
 
-      await tx.insert(ratings).values({
-        bookingId: targetBookingId,
-        customerId: req.currentUser!.id,
-        driverId: targetDriverId,
-        score,
-        comment,
-      });
+      const [insertedRating] = await tx
+        .insert(ratings)
+        .values({
+          bookingId: targetBookingId,
+          customerId: req.currentUser!.id,
+          driverId: targetDriverId,
+          raterRole: 'customer',
+          score,
+          tags: JSON.stringify(cleanTags),
+          comment,
+        })
+        .returning();
 
       const [drvProfile] = await tx
         .select()
@@ -1091,7 +1153,25 @@ router.patch('/rate_driver', requireAuth, async (req: AuthRequest, res) => {
         .set({ averageRating: newAvg, ratingCount: newCount, updatedAt: new Date() })
         .where(eq(driverProfiles.id, drvProfile.id));
 
-      return { status: 200 as const, averageRating: newAvg };
+      const [drvNotif] = await tx
+        .insert(notifications)
+        .values({
+          userId: targetDriverId,
+          bookingId: targetBookingId,
+          title: `New ${score}★ Passenger Review`,
+          message: `Rider left ${score}/5 feedback for trip ${targetBooking.bookingCode}${cleanTags.length ? `: ${cleanTags.join(', ')}` : '.'}`,
+          type: 'driver',
+        })
+        .returning();
+
+      return {
+        status: 200 as const,
+        averageRating: newAvg,
+        booking: targetBooking,
+        rating: insertedRating,
+        drvNotif,
+        targetDriverId,
+      };
     });
 
     if (result.status !== 200) {
@@ -1099,10 +1179,190 @@ router.patch('/rate_driver', requireAuth, async (req: AuthRequest, res) => {
       return;
     }
 
-    res.json({ averageRating: result.averageRating, score });
+    const hydrated = await hydrateBookings([result.booking]);
+    emitBookingUpdate(hydrated[0]);
+    if (result.drvNotif) {
+      emitNotification(result.targetDriverId, result.drvNotif);
+    }
+
+    res.json({
+      averageRating: result.averageRating,
+      score,
+      rating: serializeRatingRow(result.rating),
+      booking: hydrated[0],
+    });
   } catch (err) {
     console.error('Rate driver error:', err);
     res.status(500).json({ error: 'Unable to submit rating' });
+  }
+});
+
+router.post('/bookings/:id/rate', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const bookingId = Number(req.params['id']);
+    if (!Number.isInteger(bookingId) || bookingId <= 0) {
+      res.status(400).json({ error: 'Valid booking ID is required' });
+      return;
+    }
+
+    const body = req.body || {};
+    const score = Math.round(Number(body.score));
+    const comment = String(body.comment || '').trim().slice(0, 500);
+    const cleanTags = sanitizeFeedbackTags(body.tags);
+
+    if (Number.isNaN(score) || score < 1 || score > 5) {
+      res.status(422).json({ error: 'Score must be an integer between 1 and 5' });
+      return;
+    }
+
+    const actorId = req.currentUser!.id;
+
+    const result = await db.transaction(async (tx) => {
+      const [booking] = await tx
+        .select()
+        .from(bookings)
+        .where(eq(bookings.id, bookingId))
+        .limit(1);
+
+      if (!booking) {
+        return { status: 404 as const, error: 'Booking not found' };
+      }
+      if (booking.status !== 'COMPLETED') {
+        return { status: 422 as const, error: 'Feedback can only be submitted for COMPLETED trips' };
+      }
+
+      let raterRole: 'customer' | 'driver';
+      if (actorId === booking.customerId) {
+        raterRole = 'customer';
+      } else if (booking.driverId && actorId === booking.driverId) {
+        raterRole = 'driver';
+      } else {
+        return { status: 403 as const, error: 'Forbidden: you may only rate trips you participated in' };
+      }
+
+      if (!booking.driverId) {
+        return { status: 422 as const, error: 'Booking has no assigned driver to review' };
+      }
+
+      const [existing] = await tx
+        .select()
+        .from(ratings)
+        .where(and(eq(ratings.bookingId, booking.id), eq(ratings.raterRole, raterRole)))
+        .limit(1);
+      if (existing) {
+        return { status: 409 as const, error: 'Feedback has already been submitted for this trip' };
+      }
+
+      const [inserted] = await tx
+        .insert(ratings)
+        .values({
+          bookingId: booking.id,
+          customerId: booking.customerId,
+          driverId: booking.driverId,
+          raterRole,
+          score,
+          tags: JSON.stringify(cleanTags),
+          comment,
+        })
+        .returning();
+
+      let updatedAverage = score;
+      let recipientUserId = raterRole === 'customer' ? booking.driverId : booking.customerId;
+
+      if (raterRole === 'customer') {
+        const [drvProfile] = await tx
+          .select()
+          .from(driverProfiles)
+          .where(eq(driverProfiles.userId, booking.driverId))
+          .limit(1);
+        if (drvProfile) {
+          const newCount = drvProfile.ratingCount + 1;
+          updatedAverage = Number(
+            ((drvProfile.ratingCount * drvProfile.averageRating + score) / newCount).toFixed(2)
+          );
+          await tx
+            .update(driverProfiles)
+            .set({ averageRating: updatedAverage, ratingCount: newCount, updatedAt: new Date() })
+            .where(eq(driverProfiles.id, drvProfile.id));
+        }
+      } else {
+        const [custUser] = await tx
+          .select()
+          .from(users)
+          .where(eq(users.id, booking.customerId))
+          .limit(1);
+        if (custUser) {
+          const prevCount = custUser.customerRatingCount || 0;
+          const prevAvg = prevCount > 0 ? custUser.customerAverageRating : score;
+          const newCount = prevCount + 1;
+          updatedAverage = Number(((prevCount * prevAvg + score) / newCount).toFixed(2));
+          await tx
+            .update(users)
+            .set({
+              customerAverageRating: updatedAverage,
+              customerRatingCount: newCount,
+              updatedAt: new Date(),
+            })
+            .where(eq(users.id, custUser.id));
+        }
+      }
+
+      const [notif] = await tx
+        .insert(notifications)
+        .values({
+          userId: recipientUserId,
+          bookingId: booking.id,
+          title:
+            raterRole === 'customer'
+              ? `New ${score}★ Passenger Review`
+              : `Driver Rated Your Trip ${score}★`,
+          message:
+            raterRole === 'customer'
+              ? `Rider left ${score}/5 feedback for trip ${booking.bookingCode}${cleanTags.length ? ` (${cleanTags.join(', ')})` : ''}.`
+              : `Your driver left ${score}/5 feedback for trip ${booking.bookingCode}${cleanTags.length ? ` (${cleanTags.join(', ')})` : ''}.`,
+          type: raterRole === 'customer' ? 'driver' : 'booking',
+        })
+        .returning();
+
+      return {
+        status: 200 as const,
+        booking,
+        rating: inserted,
+        raterRole,
+        updatedAverage,
+        recipientUserId,
+        notif,
+      };
+    });
+
+    if (result.status !== 200) {
+      res.status(result.status).json({ error: result.error });
+      return;
+    }
+
+    await recordAuditLog(
+      actorId,
+      'RIDE_FEEDBACK_SUBMITTED',
+      'booking',
+      result.booking.id,
+      `${result.raterRole} rated ${result.booking.bookingCode} ${score}/5${cleanTags.length ? ` [${cleanTags.join(', ')}]` : ''}`,
+      req.ip
+    );
+
+    const hydrated = await hydrateBookings([result.booking]);
+    emitBookingUpdate(hydrated[0]);
+    if (result.notif) {
+      emitNotification(result.recipientUserId, result.notif);
+    }
+
+    res.status(201).json({
+      rating: serializeRatingRow(result.rating),
+      averageRating: result.updatedAverage,
+      booking: hydrated[0],
+    });
+  } catch (err) {
+    console.error('Submit ride feedback error:', err);
+    res.status(500).json({ error: 'Unable to submit ride feedback' });
   }
 });
 
@@ -1263,5 +1523,221 @@ router.post(
     }
   }
 );
+
+router.post('/bookings/:id/sos', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const bookingId = Number(req.params['id']);
+    if (!Number.isInteger(bookingId) || bookingId <= 0) {
+      res.status(400).json({ error: 'Valid booking ID is required' });
+      return;
+    }
+
+    const [booking] = await db.select().from(bookings).where(eq(bookings.id, bookingId)).limit(1);
+    if (!booking) {
+      res.status(404).json({ error: 'Booking not found' });
+      return;
+    }
+
+    const actor = req.currentUser!;
+    const isCustomer = booking.customerId === actor.id;
+    const isDriver = booking.driverId === actor.id;
+    const isAdmin = actor.role === 'admin' || actor.role === 'operator';
+
+    if (!isCustomer && !isDriver && !isAdmin) {
+      res.status(403).json({ error: 'Forbidden: you are not a participant in this booking' });
+      return;
+    }
+
+    const body = req.body || {};
+    let lat = Number(body.latitude);
+    let lng = Number(body.longitude);
+    if (!Number.isFinite(lat) || !Number.isFinite(lng)) {
+      if (booking.driverId) {
+        const [drvProf] = await db
+          .select()
+          .from(driverProfiles)
+          .where(eq(driverProfiles.userId, booking.driverId))
+          .limit(1);
+        if (drvProf) {
+          lat = drvProf.latitude;
+          lng = drvProf.longitude;
+        }
+      }
+    }
+    if (!Number.isFinite(lat) || !Number.isFinite(lng)) {
+      lat = booking.pickupLat;
+      lng = booking.pickupLng;
+    }
+
+    const address = String(body.address || booking.destinationAddress || booking.pickupAddress).trim();
+    const notes = String(body.notes || '').trim().slice(0, 300);
+    const actorRole = isDriver ? 'driver' : 'customer';
+
+    const contacts = await db
+      .select()
+      .from(emergencyContacts)
+      .where(and(eq(emergencyContacts.userId, actor.id), eq(emergencyContacts.notifyOnSos, true)))
+      .orderBy(desc(emergencyContacts.createdAt));
+
+    const [alert] = await db
+      .insert(sosAlerts)
+      .values({
+        bookingId: booking.id,
+        userId: actor.id,
+        role: actorRole,
+        status: 'ACTIVE',
+        latitude: lat,
+        longitude: lng,
+        currentAddress: address,
+        emergencyNumber: '112',
+        contactsNotifiedCount: contacts.length,
+        notes: notes || `SOS Emergency Triggered by ${actor.fullName}`,
+      })
+      .returning();
+
+    const [hydrated] = await hydrateBookings([booking]);
+    const vehicleInfo = hydrated.vehicle
+      ? `${hydrated.vehicle.color} ${hydrated.vehicle.make} ${hydrated.vehicle.model} (${hydrated.vehicle.plateNumber})`
+      : 'Standard Fleet Vehicle';
+    const driverName = hydrated.driver ? hydrated.driver.fullName : 'Assigned Driver';
+    const riderName = hydrated.customerName || 'Rider';
+
+    const origin = req.get('origin') || `https://${req.get('host')}`;
+    const liveTrackingUrl = `${origin}/tracking/${booking.id}`;
+
+    const shareText = `EMERGENCY ALERT: ${actor.fullName} triggered an SOS emergency during ride ${booking.bookingCode}. Live GPS: ${lat.toFixed(5)}, ${lng.toFixed(5)} near ${address}. Vehicle: ${vehicleInfo}. Driver: ${driverName}. Live tracking map: ${liveTrackingUrl}`;
+
+    await db.insert(notifications).values([
+      {
+        userId: actor.id,
+        bookingId: booking.id,
+        title: 'SOS Emergency Protocol Active',
+        message: 'Emergency services (112) opened and live coordinates broadcasted to operations.',
+        type: 'system',
+      },
+      ...(booking.driverId && isCustomer
+        ? [
+            {
+              userId: booking.driverId,
+              bookingId: booking.id,
+              title: 'URGENT: Passenger SOS Triggered',
+              message: `Passenger initiated an emergency SOS for ride ${booking.bookingCode}. Operations is monitoring.`,
+              type: 'driver' as const,
+            },
+          ]
+        : []),
+      ...(isDriver
+        ? [
+            {
+              userId: booking.customerId,
+              bookingId: booking.id,
+              title: 'URGENT: Driver SOS Triggered',
+              message: `Driver initiated an emergency SOS for ride ${booking.bookingCode}. Operations is monitoring.`,
+              type: 'booking' as const,
+            },
+          ]
+        : []),
+    ]);
+
+    await recordAuditLog(
+      actor.id,
+      'SOS_EMERGENCY_TRIGGERED',
+      'booking',
+      booking.id,
+      `SOS triggered for ${booking.bookingCode} at [${lat.toFixed(5)}, ${lng.toFixed(5)}] (${address}). ${contacts.length} emergency contacts notified.`,
+      req.ip
+    );
+
+    emitSosAlert({
+      bookingId: booking.id,
+      alertId: alert.id,
+      userId: actor.id,
+      role: actorRole,
+      bookingCode: booking.bookingCode,
+      latitude: lat,
+      longitude: lng,
+      address,
+      status: 'ACTIVE',
+      triggeredAt: alert.createdAt.toISOString(),
+      vehicleInfo,
+      driverName,
+      riderName,
+    });
+
+    res.status(201).json({
+      alert,
+      emergencyNumber: '112',
+      coordinates: { lat, lng },
+      address,
+      vehicleInfo,
+      driverName,
+      riderName,
+      liveTrackingUrl,
+      shareText,
+      contacts: contacts.map((c) => ({
+        id: c.id,
+        name: c.name,
+        phone: c.phone,
+        relationship: c.relationship,
+        smsUrl: `sms:${encodeURIComponent(c.phone)}?body=${encodeURIComponent(shareText)}`,
+      })),
+    });
+  } catch (err) {
+    console.error('SOS emergency trigger error:', err);
+    res.status(500).json({ error: 'Unable to process emergency SOS' });
+  }
+});
+
+router.get('/bookings/:id/sos', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const bookingId = Number(req.params['id']);
+    const [latest] = await db
+      .select()
+      .from(sosAlerts)
+      .where(eq(sosAlerts.bookingId, bookingId))
+      .orderBy(desc(sosAlerts.createdAt))
+      .limit(1);
+    res.json({ alert: latest || null });
+  } catch (err) {
+    console.error('Get booking SOS error:', err);
+    res.status(500).json({ error: 'Unable to check SOS status' });
+  }
+});
+
+router.post('/bookings/:id/sos/resolve', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const bookingId = Number(req.params['id']);
+    const [active] = await db
+      .select()
+      .from(sosAlerts)
+      .where(and(eq(sosAlerts.bookingId, bookingId), eq(sosAlerts.status, 'ACTIVE')))
+      .limit(1);
+
+    if (!active) {
+      res.status(404).json({ error: 'No active SOS alert found for this booking' });
+      return;
+    }
+
+    const [updated] = await db
+      .update(sosAlerts)
+      .set({ status: 'RESOLVED', resolvedAt: new Date() })
+      .where(eq(sosAlerts.id, active.id))
+      .returning();
+
+    await recordAuditLog(
+      req.currentUser!.id,
+      'SOS_EMERGENCY_RESOLVED',
+      'booking',
+      bookingId,
+      `SOS alert #${active.id} marked as resolved by ${req.currentUser!.fullName}`,
+      req.ip
+    );
+
+    res.json({ status: 'ok', alert: updated });
+  } catch (err) {
+    console.error('Resolve SOS error:', err);
+    res.status(500).json({ error: 'Unable to resolve SOS alert' });
+  }
+});
 
 export default router;

@@ -83,7 +83,15 @@
                 </span>
               </td>
               <td class="tx-mono">
-                <span v-if="r.rating">{{ r.rating.score }}/5 ★</span>
+                <span v-if="r.rating" style="color: var(--tx-accent);">{{ r.rating.score }}/5 ★</span>
+                <button
+                  v-else-if="r.status === 'COMPLETED' && r.driver"
+                  type="button"
+                  class="tx-btn tx-btn-secondary tx-btn-sm"
+                  @click="openFeedbackModal(r)"
+                >
+                  Rate
+                </button>
                 <span v-else class="tx-muted">—</span>
               </td>
               <td style="text-align: right;">
@@ -141,22 +149,54 @@
           </div>
         </div>
 
-        <div style="display: flex; justify-content: flex-end; gap: 10px; margin-top: 18px;">
+        <div v-if="selectedReceipt.rating" class="tx-surface-sub" style="padding: 12px 14px; margin-top: 12px;">
+          <div style="display: flex; justify-content: space-between; align-items: center;">
+            <strong style="font-size: 13px;">Your Feedback</strong>
+            <span class="tx-mono" style="color: var(--tx-accent); font-weight: 700;">{{ selectedReceipt.rating.score }}/5 ★</span>
+          </div>
+          <div v-if="selectedReceipt.rating.tags && selectedReceipt.rating.tags.length" class="tx-muted" style="font-size: 12.5px; margin-top: 4px;">
+            {{ selectedReceipt.rating.tags.join(' · ') }}
+          </div>
+          <div v-if="selectedReceipt.rating.comment" style="font-size: 13px; margin-top: 4px;">
+            "{{ selectedReceipt.rating.comment }}"
+          </div>
+        </div>
+
+        <div style="display: flex; justify-content: flex-end; gap: 10px; margin-top: 18px; flex-wrap: wrap;">
+          <button
+            v-if="selectedReceipt.status === 'COMPLETED' && !selectedReceipt.rating && selectedReceipt.driver"
+            type="button"
+            class="tx-btn tx-btn-primary"
+            @click="openFeedbackModalFromReceipt"
+          >
+            Rate Your Driver
+          </button>
           <router-link :to="`/tracking/${selectedReceipt.id}`" class="tx-btn tx-btn-secondary">
             Open Live View
           </router-link>
-          <button type="button" class="tx-btn tx-btn-primary" @click="selectedReceipt = null">Close</button>
+          <button type="button" class="tx-btn tx-btn-ghost" @click="selectedReceipt = null">Close</button>
         </div>
       </div>
     </div>
+
+    <!-- Post-Ride Rating & Feedback Modal -->
+    <post-ride-feedback-modal
+      :visible="Boolean(feedbackBooking)"
+      :booking="feedbackBooking"
+      role="customer"
+      @close="feedbackBooking = null"
+      @submitted="onFeedbackSubmitted"
+    />
   </div>
 </template>
 
 <script>
 import { apiRequest } from '../services/api';
+import PostRideFeedbackModal from '../components/PostRideFeedbackModal.vue';
 
 export default {
   name: 'RideHistoryPage',
+  components: { PostRideFeedbackModal },
   data() {
     return {
       rows: [],
@@ -164,6 +204,7 @@ export default {
       statusFilter: 'ALL',
       loading: true,
       selectedReceipt: null,
+      feedbackBooking: null,
       pagination: { page: 1, limit: 8, total: 0, totalPages: 1 },
       timer: null,
     };
@@ -214,6 +255,18 @@ export default {
       if (status === 'COMPLETED') return 'tx-status-tag--success';
       if (status === 'CANCELLED' || status === 'REJECTED') return 'tx-status-tag--error';
       return 'tx-status-tag--warning';
+    },
+    openFeedbackModal(row) {
+      this.feedbackBooking = row;
+    },
+    openFeedbackModalFromReceipt() {
+      const target = this.selectedReceipt;
+      this.selectedReceipt = null;
+      this.feedbackBooking = target;
+    },
+    async onFeedbackSubmitted() {
+      this.feedbackBooking = null;
+      await this.fetchHistory(this.pagination.page || 1);
     },
   },
 };

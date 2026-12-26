@@ -209,6 +209,14 @@
                     }}
                   </button>
                   <button
+                    type="button"
+                    class="tx-btn tx-btn-danger tx-btn-sm"
+                    @click="driverSosOpen = true"
+                  >
+                    <i class="material-icons" style="font-size: 15px;">emergency</i>
+                    SOS
+                  </button>
+                  <button
                     v-if="['ACCEPTED', 'DRIVER_ARRIVING', 'DRIVER_ARRIVED'].includes(dash.activeRide.status)"
                     type="button"
                     class="tx-btn tx-btn-danger tx-btn-sm"
@@ -262,6 +270,42 @@
                       Review &amp; Confirm Cash
                     </button>
                   </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Post-Ride Passenger Feedback Queue -->
+            <div v-if="dash.pendingPassengerRatings && dash.pendingPassengerRatings.length > 0" class="tx-card">
+              <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px;">
+                <div>
+                  <div class="tx-kicker">POST-RIDE FEEDBACK</div>
+                  <h3 style="margin: 2px 0 0; font-size: 18px;">Rate Recent Passengers ({{ dash.pendingPassengerRatings.length }})</h3>
+                </div>
+              </div>
+              <p class="tx-muted" style="font-size: 12.5px; margin: 0 0 12px;">
+                Share quick feedback on pickup accuracy and rider courtesy for recently completed trips.
+              </p>
+              <div style="display: flex; flex-direction: column; gap: 10px;">
+                <div v-for="r in dash.pendingPassengerRatings" :key="r.id" class="tx-surface-sub" style="padding: 13px 14px; display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap;">
+                  <div style="min-width: 0; flex: 1;">
+                    <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+                      <span class="tx-mono" style="font-weight: 700;">{{ r.bookingCode }}</span>
+                      <span aria-hidden="true" class="tx-muted">·</span>
+                      <span style="font-weight: 600;">{{ r.customerName || 'Rider' }}</span>
+                      <span class="tx-mono tx-muted" style="font-size: 12px;">★ {{ Number(r.customerAverageRating || 5).toFixed(2) }}</span>
+                    </div>
+                    <div class="tx-muted" style="font-size: 12.5px; margin-top: 4px;">
+                      {{ r.pickupAddress }} → {{ r.destinationAddress }}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    class="tx-btn tx-btn-secondary tx-btn-sm"
+                    @click="openPassengerFeedback(r)"
+                  >
+                    <i class="material-icons" style="font-size: 15px;">star_rate</i>
+                    Rate Rider
+                  </button>
                 </div>
               </div>
             </div>
@@ -546,25 +590,46 @@
         </div>
       </div>
     </div>
+
+    <!-- Post-Ride Passenger Rating & Feedback Modal -->
+    <post-ride-feedback-modal
+      :visible="Boolean(feedbackBooking)"
+      :booking="feedbackBooking"
+      role="driver"
+      @close="feedbackBooking = null"
+      @submitted="onFeedbackSubmitted"
+    />
+
+    <!-- SOS Emergency Modal -->
+    <sos-emergency-modal
+      :visible="driverSosOpen"
+      :booking="dash.activeRide"
+      :live-coords="liveCoords"
+      @close="driverSosOpen = false"
+    />
   </div>
 </template>
 
 <script>
 import InteractiveRouteMap from '../components/InteractiveRouteMap.vue';
+import PostRideFeedbackModal from '../components/PostRideFeedbackModal.vue';
+import SosEmergencyModal from '../components/SosEmergencyModal.vue';
 
 export default {
   name: 'DriverMonitorPage',
-  components: { InteractiveRouteMap },
+  components: { InteractiveRouteMap, PostRideFeedbackModal, SosEmergencyModal },
   data() {
     return {
       activeTab: 'dispatch',
       completingRideId: null,
       confirmingCashId: null,
+      driverSosOpen: false,
       cashModalBooking: null,
       cashModalNote: '',
       cashModalAttested: false,
       cashModalError: '',
       cashNotePresets: ['Exact cash received', 'Change provided', 'Rider receipt confirmed'],
+      feedbackBooking: null,
       routePolyline: '',
       lastRouteKey: '',
       gpsStreaming: false,
@@ -823,18 +888,31 @@ export default {
             message: `Payout €${Number(res.driver_amount || 0).toFixed(2)} credited to wallet.`,
             variant: 'success',
           });
+          if (!b.driverRating) {
+            this.openPassengerFeedback(b);
+          }
         } else {
           this.$store.dispatch('notification/pushToast', {
             title: 'Trip Completed',
             message: 'Trip finished; payment confirmation is still pending.',
             variant: 'info',
           });
+          if (b && !b.driverRating) {
+            this.openPassengerFeedback(b);
+          }
         }
       } catch (err) {
         this.$store.dispatch('notification/pushToast', { title: 'Completion Failed', message: err.message, variant: 'error' });
       } finally {
         this.completingRideId = null;
       }
+    },
+    openPassengerFeedback(booking) {
+      this.feedbackBooking = booking;
+    },
+    async onFeedbackSubmitted() {
+      this.feedbackBooking = null;
+      await this.refreshAll();
     },
     openCashConfirmModal(booking) {
       this.cashModalBooking = booking;
@@ -874,6 +952,10 @@ export default {
           message: `Confirmed €${Number(res.confirmedAmount || 0).toFixed(2)} cash collected (85% net share €${Number(res.driverShare || 0).toFixed(2)}).`,
           variant: 'success',
         });
+        const updatedBooking = (res && res.booking) || target;
+        if (updatedBooking && !updatedBooking.driverRating) {
+          this.openPassengerFeedback(updatedBooking);
+        }
       } catch (err) {
         this.cashModalError = err.message || 'Unable to confirm cash collection.';
         this.$store.dispatch('notification/pushToast', {

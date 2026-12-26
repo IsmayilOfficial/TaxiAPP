@@ -5,6 +5,7 @@ import { db } from '../../db/index.ts';
 import {
   bookings,
   driverProfiles,
+  emergencyContacts,
   notifications,
   promotions,
   savedLocations,
@@ -13,6 +14,7 @@ import {
 } from '../../db/schema.ts';
 import { requireAuth, type AuthRequest } from '../middleware/auth.ts';
 import { sanitizeImageUrl } from '../utils/security.ts';
+import { hydrateBookings } from './bookings.ts';
 
 const router = express.Router();
 
@@ -43,6 +45,8 @@ router.get('/my_users', requireAuth, async (req: AuthRequest, res) => {
       role: u.role,
       wallet: u.walletBalance,
       walletBalance: u.walletBalance,
+      customerAverageRating: u.customerAverageRating,
+      customerRatingCount: u.customerRatingCount,
       privacyShareLocation: u.privacyShareLocation,
       notificationsEnabled: u.notificationsEnabled,
       driverProfile: profile,
@@ -71,8 +75,16 @@ router.get('/users/dashboard', requireAuth, async (req: AuthRequest, res) => {
       'DRIVER_ARRIVED',
       'IN_PROGRESS',
     ];
-    const activeRide = userBookings.find((b) => activeStatuses.includes(b.status)) || null;
-    const recentTrips = userBookings.slice(0, 5);
+    const activeRideRaw = userBookings.find((b) => activeStatuses.includes(b.status)) || null;
+    const recentRaw = userBookings.slice(0, 5);
+    const hydratedSlice = await hydrateBookings(
+      activeRideRaw && !recentRaw.some((b) => b.id === activeRideRaw.id)
+        ? [activeRideRaw, ...recentRaw]
+        : recentRaw
+    );
+    const hydratedMap = new Map(hydratedSlice.map((b) => [b.id, b]));
+    const activeRide = activeRideRaw ? hydratedMap.get(activeRideRaw.id) || activeRideRaw : null;
+    const recentTrips = recentRaw.map((b) => hydratedMap.get(b.id) || b);
 
     const locations = await db
       .select()
@@ -139,6 +151,8 @@ router.get('/users/dashboard', requireAuth, async (req: AuthRequest, res) => {
         mobileNumber: u.mobileNumber,
         avatarUrl: u.avatarUrl,
         walletBalance: u.walletBalance,
+        customerAverageRating: u.customerAverageRating,
+        customerRatingCount: u.customerRatingCount,
         role: u.role,
       },
       activeRide,
@@ -318,6 +332,75 @@ router.delete('/users/saved-locations/:id', requireAuth, async (req: AuthRequest
   } catch (err) {
     console.error('Delete saved location failed:', err);
     res.status(500).json({ error: 'Unable to delete saved location' });
+  }
+});
+
+router.get('/users/emergency-contacts', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const contacts = await db
+      .select()
+      .from(emergencyContacts)
+      .where(eq(emergencyContacts.userId, req.currentUser!.id))
+      .orderBy(desc(emergencyContacts.createdAt));
+    res.json({ data: contacts });
+  } catch (err) {
+    console.error('Get emergency contacts error:', err);
+    res.status(500).json({ error: 'Unable to fetch emergency contacts' });
+  }
+});
+
+router.post('/users/emergency-contacts', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const { name, phone, relationship, notifyOnSos } = req.body || {};
+    const trimmedName = String(name || '').trim().slice(0, 80);
+    const trimmedPhone = String(phone || '').trim().slice(0, 30);
+    const trimmedRel = String(relationship || 'Family').trim().slice(0, 50);
+
+    if (!trimmedName || !trimmedPhone) {
+      res.status(422).json({ error: 'Contact name and valid phone number are required' });
+      return;
+    }
+
+    const [inserted] = await db
+      .insert(emergencyContacts)
+      .values({
+        userId: req.currentUser!.id,
+        name: trimmedName,
+        phone: trimmedPhone,
+        relationship: trimmedRel || 'Family',
+        notifyOnSos: notifyOnSos !== false,
+      })
+      .returning();
+
+    res.status(201).json({ data: inserted });
+  } catch (err) {
+    console.error('Add emergency contact error:', err);
+    res.status(500).json({ error: 'Unable to save emergency contact' });
+  }
+});
+
+router.delete('/users/emergency-contacts/:id', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const id = Number(req.params['id']);
+    if (!id) {
+      res.status(400).json({ error: 'Invalid contact ID' });
+      return;
+    }
+
+    const [deleted] = await db
+      .delete(emergencyContacts)
+      .where(and(eq(emergencyContacts.id, id), eq(emergencyContacts.userId, req.currentUser!.id)))
+      .returning();
+
+    if (!deleted) {
+      res.status(404).json({ error: 'Emergency contact not found' });
+      return;
+    }
+
+    res.json({ status: 'ok', message: 'Emergency contact removed' });
+  } catch (err) {
+    console.error('Delete emergency contact error:', err);
+    res.status(500).json({ error: 'Unable to remove emergency contact' });
   }
 });
 

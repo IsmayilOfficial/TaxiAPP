@@ -7,6 +7,8 @@ import cors from 'cors';
 import express from 'express';
 import helmet from 'helmet';
 import { apiLimiter } from './src/server/middleware/auth.ts';
+import chatRoutes from './src/server/routes/chat.ts';
+import promotionsRoutes from './src/server/routes/promotions.ts';
 import adminRoutes from './src/server/routes/admin.ts';
 import authRoutes from './src/server/routes/auth.ts';
 import bookingRoutes from './src/server/routes/bookings.ts';
@@ -80,6 +82,9 @@ apiRouter.use(paymentRoutes);
 apiRouter.use(notificationRoutes);
 apiRouter.use(mapsRoutes);
 apiRouter.use(adminRoutes);
+apiRouter.use(chatRoutes);
+apiRouter.use(promotionsRoutes);
+
 
 app.use('/api/v1', apiRouter);
 

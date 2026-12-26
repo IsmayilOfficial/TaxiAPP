@@ -39,6 +39,9 @@ export function connectRealtime(token, handlers = {}) {
   if (handlers.onNotification) {
     socket.on('notification:new', handlers.onNotification);
   }
+  if (handlers.onSosAlert) {
+    socket.on('sos:alert', handlers.onSosAlert);
+  }
 
   socketInstance = socket;
   return socket;

@@ -97,6 +97,15 @@ export default {
       await dispatch('fetchEarnings');
       return res;
     },
+    async requestPayout({ dispatch }, { amount, bankAccount }) {
+      const res = await apiRequest('/driver/payouts', {
+        method: 'POST',
+        body: { amount, bankAccount },
+      });
+      await dispatch('fetchEarnings');
+      return res;
+    },
+
     async updateVehicle({ dispatch }, vehicleData) {
       const res = await apiRequest('/driver/vehicle', {
         method: 'PATCH',
@@ -105,6 +114,7 @@ export default {
       await dispatch('fetchDashboard');
       return res;
     },
+
     async updateDriverProfile({ dispatch }, profileData) {
       const res = await apiRequest('/driver/profile', {
         method: 'PATCH',
