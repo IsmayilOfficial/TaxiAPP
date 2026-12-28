@@ -44,6 +44,9 @@ export function connectRealtime(token, handlers = {}) {
   }
 
   socketInstance = socket;
+  if (typeof window !== 'undefined') {
+    window.taxiappSocket = socket;
+  }
   return socket;
 }
 
@@ -52,6 +55,9 @@ export function disconnectRealtime() {
   if (socketInstance) {
     socketInstance.disconnect();
     socketInstance = null;
+  }
+  if (typeof window !== 'undefined') {
+    window.taxiappSocket = null;
   }
 }
 

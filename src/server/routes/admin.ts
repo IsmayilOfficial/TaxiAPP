@@ -15,7 +15,7 @@ import {
   vehicles,
 } from '../../db/schema.ts';
 import { recordAuditLog, requireAuth, requireRole, type AuthRequest } from '../middleware/auth.ts';
-import { emitBookingUpdate, emitNotification } from '../services/realtime.ts';
+import { emitBookingUpdate, emitNotification, emitSosAlert } from '../services/realtime.ts';
 import { parseRatingTags } from './bookings.ts';
 
 const router = express.Router();
@@ -542,25 +542,120 @@ router.get('/admin/sos-alerts', async (_req, res) => {
     const alerts = await db.select().from(sosAlerts).orderBy(desc(sosAlerts.createdAt)).limit(50);
     const allUsers = await db.select().from(users);
     const allBookings = await db.select().from(bookings);
+    const allVehicles = await db.select().from(vehicles);
     const uMap = new Map(allUsers.map((u) => [u.id, u]));
     const bMap = new Map(allBookings.map((b) => [b.id, b]));
+    const vMap = new Map(allVehicles.map((v) => [v.id, v]));
+
     res.json({
       data: alerts.map((a) => {
         const u = uMap.get(a.userId);
         const b = bMap.get(a.bookingId);
+        const rider = b ? uMap.get(b.customerId) : null;
+        const driver = b && b.driverId ? uMap.get(b.driverId) : null;
+        const vehicle = b && b.vehicleId ? vMap.get(b.vehicleId) : null;
         return {
           ...a,
           userName: u ? u.fullName : 'User',
           userPhone: u ? u.mobileNumber : '',
           bookingCode: b ? b.bookingCode : `#${a.bookingId}`,
+          bookingStatus: b ? b.status : 'UNKNOWN',
           pickupAddress: b ? b.pickupAddress : '',
+          pickupLat: b ? b.pickupLat : a.latitude,
+          pickupLng: b ? b.pickupLng : a.longitude,
           destinationAddress: b ? b.destinationAddress : '',
+          destinationLat: b ? b.destinationLat : a.latitude,
+          destinationLng: b ? b.destinationLng : a.longitude,
+          riderName: rider ? rider.fullName : 'Rider',
+          riderPhone: rider ? rider.mobileNumber : '',
+          driverName: driver ? driver.fullName : 'Unassigned',
+          driverPhone: driver ? driver.mobileNumber : '',
+          vehicleInfo: vehicle
+            ? `${vehicle.color} ${vehicle.make} ${vehicle.model} (${vehicle.plateNumber})`
+            : 'Fleet Vehicle',
         };
       }),
     });
   } catch (err) {
     console.error('Admin SOS alerts error:', err);
     res.status(500).json({ error: 'Unable to load SOS alerts' });
+  }
+});
+
+router.post('/admin/sos-alerts/:id/resolve', async (req: AuthRequest, res) => {
+  try {
+    const alertId = Number(req.params['id']);
+    if (!Number.isInteger(alertId) || alertId <= 0) {
+      res.status(400).json({ error: 'Valid SOS alert ID is required' });
+      return;
+    }
+
+    const [existing] = await db.select().from(sosAlerts).where(eq(sosAlerts.id, alertId)).limit(1);
+    if (!existing) {
+      res.status(404).json({ error: 'SOS alert not found' });
+      return;
+    }
+
+    const requestedStatus = String((req.body && req.body.status) || 'RESOLVED').toUpperCase();
+    const nextStatus = requestedStatus === 'FALSE_ALARM' ? 'FALSE_ALARM' : 'RESOLVED';
+    const resolutionNotes = String((req.body && req.body.notes) || '').trim();
+
+    const [updated] = await db
+      .update(sosAlerts)
+      .set({
+        status: nextStatus,
+        notes: resolutionNotes
+          ? `${existing.notes ? `${existing.notes} | ` : ''}[Ops] ${resolutionNotes}`
+          : existing.notes,
+        resolvedAt: new Date(),
+      })
+      .where(eq(sosAlerts.id, alertId))
+      .returning();
+
+    const [booking] = await db.select().from(bookings).where(eq(bookings.id, existing.bookingId)).limit(1);
+
+    const [notif] = await db
+      .insert(notifications)
+      .values({
+        userId: existing.userId,
+        bookingId: existing.bookingId,
+        title: `SOS Incident ${nextStatus === 'FALSE_ALARM' ? 'Closed (False Alarm)' : 'Resolved'}`,
+        message: resolutionNotes
+          ? `Operations closed SOS alert for ${booking ? booking.bookingCode : `#${existing.bookingId}`}: ${resolutionNotes}`
+          : `Operations safety team confirmed SOS alert for ${booking ? booking.bookingCode : `#${existing.bookingId}`} is resolved.`,
+        type: 'system',
+      })
+      .returning();
+    if (notif) {
+      emitNotification(existing.userId, notif);
+    }
+
+    await recordAuditLog(
+      req.currentUser!.id,
+      'ADMIN_SOS_RESOLVED',
+      'sos_alert',
+      alertId,
+      `SOS alert #${alertId} marked ${nextStatus} by ${req.currentUser!.fullName}${resolutionNotes ? ` (${resolutionNotes})` : ''}`,
+      req.ip
+    );
+
+    emitSosAlert({
+      bookingId: existing.bookingId,
+      alertId: updated.id,
+      userId: existing.userId,
+      role: existing.role,
+      bookingCode: booking ? booking.bookingCode : `#${existing.bookingId}`,
+      latitude: existing.latitude,
+      longitude: existing.longitude,
+      address: existing.currentAddress || '',
+      status: nextStatus,
+      triggeredAt: existing.createdAt.toISOString(),
+    });
+
+    res.json({ status: 'ok', data: updated });
+  } catch (err) {
+    console.error('Admin resolve SOS error:', err);
+    res.status(500).json({ error: 'Unable to resolve SOS alert' });
   }
 });
 

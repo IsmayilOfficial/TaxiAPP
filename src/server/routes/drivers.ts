@@ -1,8 +1,8 @@
 import express from 'express';
-import { and, desc, eq, inArray } from 'drizzle-orm';
+import { and, desc, eq, gte, inArray, sql } from 'drizzle-orm';
 import { db } from '../../db/index.ts';
 import { bookings, driverProfiles, driverPayouts, ratings, transactions, users, vehicles } from '../../db/schema.ts';
-import { requireAuth, requireRole, type AuthRequest } from '../middleware/auth.ts';
+import { recordAuditLog, requireAuth, requireRole, type AuthRequest } from '../middleware/auth.ts';
 import { emitDriverLocation, getIO } from '../services/realtime.ts';
 import { serializeRatingRow } from './bookings.ts';
 
@@ -329,10 +329,19 @@ router.get('/driver/dashboard', requireAuth, requireRole('driver'), async (req: 
       .where(
         and(
           eq(transactions.userId, userId),
-          inArray(transactions.type, ['driver_earning', 'driver_cash_collected'])
+          inArray(transactions.type, ['driver_earning', 'driver_cash_collected', 'driver_tip'])
         )
       )
       .orderBy(desc(transactions.createdAt));
+
+    const complimentCounts: Record<string, number> = {};
+    for (const r of bookingRatings) {
+      if (r.raterRole !== 'customer') continue;
+      const serialized = serializeRatingRow(r);
+      for (const badge of serialized.compliments) {
+        complimentCounts[badge] = (complimentCounts[badge] || 0) + 1;
+      }
+    }
 
     const now = new Date();
     const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate());
@@ -366,6 +375,7 @@ router.get('/driver/dashboard', requireAuth, requireRole('driver'), async (req: 
         averageRating: profile.averageRating,
         ratingCount: profile.ratingCount,
         acceptanceRate: profile.acceptanceRate,
+        complimentCounts,
       },
       incomingRequests,
       activeRide,
@@ -382,40 +392,111 @@ router.get('/driver/dashboard', requireAuth, requireRole('driver'), async (req: 
 router.get('/driver/earnings', requireAuth, requireRole('driver'), async (req: AuthRequest, res) => {
   try {
     const userId = req.currentUser!.id;
-    const txRows = await db
-      .select()
-      .from(transactions)
-      .where(
-        and(
-          eq(transactions.userId, userId),
-          inArray(transactions.type, ['driver_earning', 'driver_cash_collected'])
+    const [txRows, completedRides, payouts, customerRatings] = await Promise.all([
+      db
+        .select()
+        .from(transactions)
+        .where(
+          and(
+            eq(transactions.userId, userId),
+            inArray(transactions.type, ['driver_earning', 'driver_cash_collected', 'driver_tip', 'payout'])
+          )
         )
-      )
-      .orderBy(desc(transactions.createdAt));
+        .orderBy(desc(transactions.createdAt)),
+      db
+        .select()
+        .from(bookings)
+        .where(and(eq(bookings.driverId, userId), eq(bookings.status, 'COMPLETED')))
+        .orderBy(desc(bookings.createdAt)),
+      db
+        .select()
+        .from(driverPayouts)
+        .where(eq(driverPayouts.driverId, userId))
+        .orderBy(desc(driverPayouts.createdAt)),
+      db
+        .select()
+        .from(ratings)
+        .where(and(eq(ratings.driverId, userId), eq(ratings.raterRole, 'customer'))),
+    ]);
 
+    const earningTxs = txRows.filter((t) => t.type !== 'payout');
     const now = new Date();
     const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate());
     const weekStart = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
     const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
 
     const sumRange = (since: Date) => {
-      const subset = txRows.filter((t) => new Date(t.createdAt) >= since);
+      const subset = earningTxs.filter((t) => new Date(t.createdAt) >= since);
       const payout = subset.reduce((s, t) => s + Number(t.driverPayout || t.amount || 0), 0);
       const commission = subset.reduce((s, t) => s + Number(t.platformCommission || 0), 0);
       return {
-        rides: subset.length,
+        rides: subset.filter((t) => t.type !== 'driver_tip').length,
         gross: Number((payout + commission).toFixed(2)),
         commission: Number(commission.toFixed(2)),
         netPayout: Number(payout.toFixed(2)),
       };
     };
 
+    let totalGross = 0;
+    let cashCollected = 0;
+    let walletFares = 0;
+
+    const shiftRides = completedRides.map((b) => {
+      const fare = Number(b.finalFare || b.estimatedFare);
+      totalGross += fare;
+      if (b.paymentMethod === 'cash') {
+        cashCollected += fare;
+      } else {
+        walletFares += fare;
+      }
+      return {
+        id: b.id,
+        bookingCode: b.bookingCode,
+        pickupAddress: b.pickupAddress,
+        destinationAddress: b.destinationAddress,
+        fare,
+        paymentMethod: b.paymentMethod,
+        completedAt: b.updatedAt,
+      };
+    });
+
+    const commission = Number((totalGross * 0.15).toFixed(2));
+    const netPayout = Number((totalGross - commission).toFixed(2));
+    const totalTips = Number(
+      txRows
+        .filter((t) => t.type === 'driver_tip')
+        .reduce((s, t) => s + Number(t.driverPayout || t.amount || 0), 0)
+        .toFixed(2)
+    );
+    const totalWithdrawn = payouts.reduce((s, p) => s + Number(p.amount || 0), 0);
+
+    const complimentCounts: Record<string, number> = {};
+    for (const r of customerRatings) {
+      const serialized = serializeRatingRow(r);
+      for (const badge of serialized.compliments) {
+        complimentCounts[badge] = (complimentCounts[badge] || 0) + 1;
+      }
+    }
+
     res.json({
       walletBalance: req.currentUser!.walletBalance,
       daily: sumRange(todayStart),
       weekly: sumRange(weekStart),
       monthly: sumRange(monthStart),
+      summary: {
+        totalRides: completedRides.length,
+        totalGross: Number(totalGross.toFixed(2)),
+        platformCommission: commission,
+        netPayout,
+        cashCollected: Number(cashCollected.toFixed(2)),
+        walletFares: Number(walletFares.toFixed(2)),
+        totalTips,
+        totalWithdrawn: Number(totalWithdrawn.toFixed(2)),
+      },
+      complimentCounts,
+      rides: shiftRides,
       transactions: txRows,
+      payouts,
     });
   } catch (err) {
     console.error('Driver earnings error:', err);
@@ -517,97 +598,82 @@ router.patch('/driver/vehicle', requireAuth, requireRole('driver'), async (req: 
   }
 });
 
-router.get('/driver/earnings', requireAuth, requireRole('driver'), async (req: AuthRequest, res) => {
-  try {
-    const driverId = req.currentUser!.id;
-    const completedRides = await db
-      .select()
-      .from(bookings)
-      .where(and(eq(bookings.driverId, driverId), eq(bookings.status, 'COMPLETED')))
-      .orderBy(desc(bookings.createdAt));
-
-    let totalGross = 0;
-    let totalTips = 0;
-    let cashCollected = 0;
-    let walletFares = 0;
-
-    const shiftRides = completedRides.map((b) => {
-      const fare = Number(b.finalFare || b.estimatedFare);
-      totalGross += fare;
-      if (b.paymentMethod === 'cash') {
-        cashCollected += fare;
-      } else {
-        walletFares += fare;
-      }
-      return {
-        id: b.id,
-        bookingCode: b.bookingCode,
-        pickupAddress: b.pickupAddress,
-        destinationAddress: b.destinationAddress,
-        fare,
-        paymentMethod: b.paymentMethod,
-        completedAt: b.updatedAt,
-      };
-    });
-
-    const commission = Number((totalGross * 0.15).toFixed(2));
-    const netPayout = Number((totalGross - commission).toFixed(2));
-
-    const payouts = await db
-      .select()
-      .from(driverPayouts)
-      .where(eq(driverPayouts.driverId, driverId))
-      .orderBy(desc(driverPayouts.createdAt));
-
-    res.json({
-      summary: {
-        totalRides: completedRides.length,
-        totalGross: Number(totalGross.toFixed(2)),
-        platformCommission: commission,
-        netPayout,
-        cashCollected: Number(cashCollected.toFixed(2)),
-        walletFares: Number(walletFares.toFixed(2)),
-      },
-      rides: shiftRides,
-      payouts,
-    });
-  } catch (err) {
-    console.error('Fetch driver earnings error:', err);
-    res.status(500).json({ error: 'Unable to fetch shift earnings' });
-  }
-});
-
 router.post('/driver/payouts', requireAuth, requireRole('driver'), async (req: AuthRequest, res) => {
   try {
     const driverId = req.currentUser!.id;
     const { amount, bankAccount } = req.body || {};
-    const payoutAmount = Number(amount);
-    const bank = String(bankAccount || '').trim();
+    const payoutAmount = Number(Number(amount).toFixed(2));
+    const bank = String(bankAccount || '')
+      .replace(/\s+/g, '')
+      .toUpperCase();
 
-    if (!payoutAmount || payoutAmount <= 0) {
-      res.status(400).json({ error: 'Valid payout amount is required' });
+    if (!Number.isFinite(payoutAmount) || payoutAmount < 1) {
+      res.status(400).json({ error: 'Minimum payout amount is €1.00' });
       return;
     }
 
-    if (!bank) {
-      res.status(400).json({ error: 'Bank account number (IBAN) is required' });
+    if (!/^[A-Z]{2}[0-9A-Z]{12,30}$/.test(bank)) {
+      res.status(400).json({ error: 'Valid IBAN bank account number is required (e.g. EE382200221020145685)' });
       return;
     }
 
-    const [payout] = await db
-      .insert(driverPayouts)
-      .values({
-        driverId,
-        amount: payoutAmount,
-        currency: 'EUR',
-        status: 'processed',
-        bankAccount: bank,
-        payoutRef: `PAYOUT-${Date.now().toString().slice(-6)}`,
-        processedAt: new Date(),
-      })
-      .returning();
+    const result = await db.transaction(async (tx) => {
+      const [debitedUser] = await tx
+        .update(users)
+        .set({
+          walletBalance: sql`ROUND((${users.walletBalance} - ${payoutAmount})::numeric, 2)::double precision`,
+          updatedAt: new Date(),
+        })
+        .where(and(eq(users.id, driverId), gte(users.walletBalance, payoutAmount)))
+        .returning();
 
-    res.status(201).json({ data: payout });
+      if (!debitedUser) {
+        return null;
+      }
+
+      const payoutRef = `PAYOUT-${Date.now().toString().slice(-6)}`;
+      const maskedIban = `${bank.slice(0, 4)} •••• ${bank.slice(-4)}`;
+
+      const [payout] = await tx
+        .insert(driverPayouts)
+        .values({
+          driverId,
+          amount: payoutAmount,
+          currency: 'EUR',
+          status: 'processed',
+          bankAccount: bank,
+          payoutRef,
+          processedAt: new Date(),
+        })
+        .returning();
+
+      await tx.insert(transactions).values({
+        userId: driverId,
+        type: 'payout',
+        amount: -payoutAmount,
+        platformCommission: 0,
+        driverPayout: -payoutAmount,
+        description: `IBAN payout ${payoutRef} to ${maskedIban}`,
+      });
+
+      return { payout, walletBalance: debitedUser.walletBalance };
+    });
+
+    if (!result) {
+      res.status(409).json({ error: 'Insufficient wallet balance for this payout amount' });
+      return;
+    }
+
+    await recordAuditLog(
+      driverId,
+      'DRIVER_PAYOUT_PROCESSED',
+      'driver_payout',
+      result.payout.id,
+      `Processed €${payoutAmount.toFixed(2)} IBAN payout (${result.payout.payoutRef})`,
+      req.ip
+    );
+
+    res.status(201).json({ data: result.payout, walletBalance: result.walletBalance });
   } catch (err) {
     console.error('Request payout error:', err);
     res.status(500).json({ error: 'Unable to process payout request' });

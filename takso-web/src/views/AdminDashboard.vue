@@ -67,11 +67,43 @@
           @click="selectSection(sec.id)"
         >
           <i class="material-icons" style="font-size: 17px;">{{ sec.icon }}</i>
-          <span>{{ sec.label }}</span>
+          <span style="flex: 1;">{{ sec.label }}</span>
+          <span
+            v-if="sec.id === 'sos' && activeSosCount > 0"
+            class="tx-sos-count-badge tx-mono"
+          >
+            {{ activeSosCount }}
+          </span>
         </button>
       </aside>
 
       <main class="tx-admin-main">
+        <!-- Global Active SOS Alert Banner -->
+        <div
+          v-if="activeSosCount > 0"
+          class="tx-admin-sos-banner"
+          role="alert"
+        >
+          <div style="display: flex; align-items: center; gap: 12px;">
+            <i class="material-icons" style="font-size: 22px; color: #FFFFFF;">emergency</i>
+            <div>
+              <strong style="color: #FFFFFF;">
+                {{ activeSosCount }} ACTIVE SOS {{ activeSosCount === 1 ? 'INCIDENT' : 'INCIDENTS' }}
+              </strong>
+              <span style="color: #FFE5E7; font-size: 13px; margin-left: 8px;">
+                Latest: {{ activeSosList[0].bookingCode }} · {{ activeSosList[0].userName }} ({{ activeSosList[0].role }}) at {{ Number(activeSosList[0].latitude).toFixed(4) }}, {{ Number(activeSosList[0].longitude).toFixed(4) }}
+              </span>
+            </div>
+          </div>
+          <button
+            type="button"
+            class="tx-btn tx-btn-sm"
+            style="background: #FFFFFF; color: #B91C1C;"
+            @click="openSosIncident(activeSosList[0])"
+          >
+            Inspect Incident
+          </button>
+        </div>
         <!-- 1. OVERVIEW -->
         <section v-if="activeSection === 'overview'">
           <div class="tx-admin-head">
@@ -323,6 +355,190 @@
           </div>
         </section>
 
+        <!-- 5B. SOS INCIDENT CENTER -->
+        <section v-if="activeSection === 'sos'" style="display: flex; flex-direction: column; gap: 18px;">
+          <div class="tx-card">
+            <div style="display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap;">
+              <div>
+                <div class="tx-kicker" style="color: var(--tx-error);">SAFETY &amp; EMERGENCY RESPONSE</div>
+                <h2 style="margin: 2px 0 0;">SOS Incident Center</h2>
+                <div class="tx-muted" style="font-size: 13px;">
+                  Monitor live emergency triggers, inspect GPS coordinates, and log safety resolutions.
+                </div>
+              </div>
+              <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
+                <button
+                  type="button"
+                  class="tx-btn tx-btn-sm"
+                  :class="sosFilter === 'all' ? 'tx-btn-primary' : 'tx-btn-ghost'"
+                  @click="sosFilter = 'all'"
+                >
+                  All ({{ sosAlerts.length }})
+                </button>
+                <button
+                  type="button"
+                  class="tx-btn tx-btn-sm"
+                  :class="sosFilter === 'ACTIVE' ? 'tx-btn-danger' : 'tx-btn-ghost'"
+                  @click="sosFilter = 'ACTIVE'"
+                >
+                  Active ({{ activeSosCount }})
+                </button>
+                <button
+                  type="button"
+                  class="tx-btn tx-btn-sm"
+                  :class="sosFilter === 'CLOSED' ? 'tx-btn-secondary' : 'tx-btn-ghost'"
+                  @click="sosFilter = 'CLOSED'"
+                >
+                  Closed ({{ sosAlerts.length - activeSosCount }})
+                </button>
+                <button type="button" class="tx-btn tx-btn-secondary tx-btn-sm" @click="loadSosAlerts">
+                  Refresh
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div v-if="filteredSosAlerts.length === 0" class="tx-empty">
+            <i class="material-icons" style="font-size: 36px; color: var(--tx-success);">verified_user</i>
+            <div style="font-weight: 700; margin-top: 8px;">No SOS incidents matching filter</div>
+            <div style="font-size: 13px; margin-top: 4px;">
+              All active trips are operating normally. Live SOS triggers will appear here automatically.
+            </div>
+          </div>
+
+          <div v-else class="tx-grid-2" style="grid-template-columns: 0.92fr 1.28fr; align-items: start;">
+            <!-- Left Queue -->
+            <div class="tx-card" style="display: flex; flex-direction: column; gap: 10px; max-height: 680px; overflow-y: auto;">
+              <div class="tx-label" style="margin-bottom: 2px;">Incident Queue ({{ filteredSosAlerts.length }})</div>
+              <button
+                v-for="al in filteredSosAlerts"
+                :key="al.id"
+                type="button"
+                class="tx-ops-trip-btn"
+                :class="{
+                  'is-selected': selectedSosAlert && selectedSosAlert.id === al.id,
+                  'is-sos-active': al.status === 'ACTIVE',
+                }"
+                @click="selectSosAlert(al)"
+              >
+                <div style="display: flex; justify-content: space-between; align-items: center; width: 100%; gap: 8px;">
+                  <strong class="tx-mono" style="font-size: 13px;">
+                    {{ al.bookingCode }} · {{ al.userName }}
+                  </strong>
+                  <span
+                    class="tx-status-tag"
+                    :class="al.status === 'ACTIVE' ? 'tx-status-tag--error' : al.status === 'FALSE_ALARM' ? 'tx-status-tag--warning' : 'tx-status-tag--success'"
+                  >
+                    {{ al.status }}
+                  </span>
+                </div>
+                <div class="tx-muted" style="font-size: 12px; text-align: left;">
+                  Triggered by <strong style="text-transform: uppercase;">{{ al.role }}</strong> · {{ new Date(al.createdAt).toLocaleString() }}
+                </div>
+                <div class="tx-mono" style="font-size: 11.5px; color: var(--tx-accent-text); text-align: left;">
+                  {{ Number(al.latitude).toFixed(5) }}, {{ Number(al.longitude).toFixed(5) }}
+                  <span v-if="al.currentAddress"> · {{ al.currentAddress }}</span>
+                </div>
+              </button>
+            </div>
+
+            <!-- Right Inspector + Live Map Pin -->
+            <div v-if="selectedSosAlert" class="tx-card tx-card-elevated" style="display: flex; flex-direction: column; gap: 14px;">
+              <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; flex-wrap: wrap;">
+                <div>
+                  <div class="tx-kicker">INCIDENT #{{ selectedSosAlert.id }} · RIDE {{ selectedSosAlert.bookingCode }}</div>
+                  <h3 style="margin: 4px 0 0;">
+                    {{ selectedSosAlert.userName }}
+                    <span class="tx-muted" style="font-size: 13px; font-weight: 500;">({{ selectedSosAlert.role }})</span>
+                  </h3>
+                </div>
+                <span
+                  class="tx-status-tag"
+                  :class="selectedSosAlert.status === 'ACTIVE' ? 'tx-status-tag--error' : selectedSosAlert.status === 'FALSE_ALARM' ? 'tx-status-tag--warning' : 'tx-status-tag--success'"
+                >
+                  {{ selectedSosAlert.status }}
+                </span>
+              </div>
+
+              <interactive-route-map
+                mode="tracking"
+                :pickup="selectedSosMapPin"
+                :destination="selectedSosDestPin"
+                :driver-location="selectedSosDriverPin"
+                :trip-status="selectedSosAlert.bookingStatus || 'IN_PROGRESS'"
+                :live-telemetry="selectedSosAlert.status === 'ACTIVE'"
+                height="280px"
+              />
+
+              <div class="tx-grid-2">
+                <div class="tx-surface-sub" style="padding: 12px;">
+                  <div class="tx-label">Coordinates &amp; Location</div>
+                  <div class="tx-mono" style="font-size: 13px; font-weight: 700; color: var(--tx-accent-text);">
+                    {{ Number(selectedSosAlert.latitude).toFixed(6) }}, {{ Number(selectedSosAlert.longitude).toFixed(6) }}
+                  </div>
+                  <div class="tx-muted" style="font-size: 12px; margin-top: 4px;">
+                    {{ selectedSosAlert.currentAddress || 'GPS coordinate fix recorded' }}
+                  </div>
+                  <div class="tx-muted" style="font-size: 11.5px; margin-top: 4px;">
+                    Emergency dial: {{ selectedSosAlert.emergencyNumber || '112' }} · Contacts notified: {{ selectedSosAlert.contactsNotifiedCount || 0 }}
+                  </div>
+                </div>
+
+                <div class="tx-surface-sub" style="padding: 12px;">
+                  <div class="tx-label">Trip &amp; Vehicle Details</div>
+                  <div style="font-size: 12.5px;">
+                    <strong>Rider:</strong> {{ selectedSosAlert.riderName }}
+                    <span v-if="selectedSosAlert.riderPhone" class="tx-mono tx-muted">({{ selectedSosAlert.riderPhone }})</span>
+                  </div>
+                  <div style="font-size: 12.5px; margin-top: 4px;">
+                    <strong>Driver:</strong> {{ selectedSosAlert.driverName }}
+                    <span v-if="selectedSosAlert.driverPhone" class="tx-mono tx-muted">({{ selectedSosAlert.driverPhone }})</span>
+                  </div>
+                  <div class="tx-muted" style="font-size: 12px; margin-top: 4px;">
+                    {{ selectedSosAlert.vehicleInfo }}
+                  </div>
+                </div>
+              </div>
+
+              <div v-if="selectedSosAlert.notes" class="tx-surface-sub" style="padding: 10px 12px; font-size: 12.5px;">
+                <strong>Notes:</strong> {{ selectedSosAlert.notes }}
+              </div>
+
+              <div v-if="selectedSosAlert.status === 'ACTIVE'" style="border-top: 1px solid var(--tx-border); padding-top: 14px;">
+                <label class="tx-label">Dispatcher Resolution Note</label>
+                <div style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center;">
+                  <input
+                    v-model.trim="sosResolveNote"
+                    type="text"
+                    class="tx-input"
+                    style="flex: 1; min-width: 220px;"
+                    placeholder="e.g. Verified passenger & driver safe via phone callback..."
+                  />
+                  <button
+                    type="button"
+                    class="tx-btn tx-btn-primary tx-btn-sm"
+                    :disabled="resolvingSosId === selectedSosAlert.id"
+                    @click="resolveAdminSos(selectedSosAlert.id, 'RESOLVED')"
+                  >
+                    Mark Resolved
+                  </button>
+                  <button
+                    type="button"
+                    class="tx-btn tx-btn-secondary tx-btn-sm"
+                    :disabled="resolvingSosId === selectedSosAlert.id"
+                    @click="resolveAdminSos(selectedSosAlert.id, 'FALSE_ALARM')"
+                  >
+                    False Alarm
+                  </button>
+                </div>
+              </div>
+              <div v-else class="tx-muted" style="font-size: 12px;">
+                Resolved at {{ selectedSosAlert.resolvedAt ? new Date(selectedSosAlert.resolvedAt).toLocaleString() : 'Recorded' }}
+              </div>
+            </div>
+          </div>
+        </section>
+
         <!-- 6. VEHICLES -->
         <section v-if="activeSection === 'vehicles'" class="tx-card">
           <h2 style="margin: 0 0 16px;">Registered Vehicles ({{ vehicles.length }})</h2>
@@ -554,6 +770,7 @@ export default {
       activeSection: 'overview',
       sections: [
         { id: 'overview', label: 'Overview', icon: 'dashboard' },
+        { id: 'sos', label: 'SOS Incidents', icon: 'emergency' },
         { id: 'customers', label: 'Customers', icon: 'people' },
         { id: 'drivers', label: 'Drivers', icon: 'local_taxi' },
         { id: 'rides', label: 'Ride Management', icon: 'route' },
@@ -570,6 +787,11 @@ export default {
       dateFrom: '',
       dateTo: '',
       overview: null,
+      sosAlerts: [],
+      sosFilter: 'all',
+      selectedSosAlert: null,
+      sosResolveNote: '',
+      resolvingSosId: null,
       customers: [],
       drivers: [],
       bookings: [],
@@ -629,20 +851,59 @@ export default {
       if (!this.selectedOpsBooking || !this.selectedOpsBooking.driverId) return null;
       return this.liveDrivers.find((d) => Number(d.driverId || d.driver_id) === Number(this.selectedOpsBooking.driverId)) || null;
     },
+    activeSosList() {
+      return (this.sosAlerts || []).filter((a) => a.status === 'ACTIVE');
+    },
+    activeSosCount() {
+      return this.activeSosList.length;
+    },
+    filteredSosAlerts() {
+      if (this.sosFilter === 'ACTIVE') return this.activeSosList;
+      if (this.sosFilter === 'CLOSED') return (this.sosAlerts || []).filter((a) => a.status !== 'ACTIVE');
+      return this.sosAlerts || [];
+    },
+    selectedSosMapPin() {
+      if (!this.selectedSosAlert) return null;
+      return {
+        lat: Number(this.selectedSosAlert.pickupLat || this.selectedSosAlert.latitude),
+        lng: Number(this.selectedSosAlert.pickupLng || this.selectedSosAlert.longitude),
+      };
+    },
+    selectedSosDestPin() {
+      if (!this.selectedSosAlert) return null;
+      return {
+        lat: Number(this.selectedSosAlert.destinationLat || this.selectedSosAlert.latitude),
+        lng: Number(this.selectedSosAlert.destinationLng || this.selectedSosAlert.longitude),
+      };
+    },
+    selectedSosDriverPin() {
+      if (!this.selectedSosAlert) return null;
+      return {
+        lat: Number(this.selectedSosAlert.latitude),
+        lng: Number(this.selectedSosAlert.longitude),
+        updatedAt: this.selectedSosAlert.createdAt,
+      };
+    },
   },
   watch: {
     isAdminUser(val) {
       if (val) {
         this.loadOverview();
+        this.loadSosAlerts();
       }
     },
   },
   mounted() {
+    window.addEventListener('taxiapp:sos-alert', this.onRealtimeSosAlert);
     if (this.isAdminUser) {
       this.loadOverview();
+      this.loadSosAlerts();
     } else {
       this.checkAdminStatus();
     }
+  },
+  beforeDestroy() {
+    window.removeEventListener('taxiapp:sos-alert', this.onRealtimeSosAlert);
   },
   methods: {
     async checkAdminStatus() {
@@ -681,6 +942,7 @@ export default {
     async selectSection(id) {
       this.activeSection = id;
       if (id === 'overview') await this.loadOverview();
+      if (id === 'sos') await this.loadSosAlerts();
       if (id === 'customers') this.customers = (await apiRequest('/admin/customers')).data || [];
       if (id === 'drivers') this.drivers = (await apiRequest('/admin/drivers')).data || [];
       if (id === 'rides') this.bookings = (await apiRequest('/admin/bookings')).data || [];
@@ -697,6 +959,58 @@ export default {
         ]);
         this.settings = setRes;
         this.auditLogs = logRes.data || [];
+      }
+    },
+    async loadSosAlerts() {
+      try {
+        const res = await apiRequest('/admin/sos-alerts');
+        this.sosAlerts = (res && res.data) || [];
+        if (this.selectedSosAlert) {
+          const fresh = this.sosAlerts.find((a) => a.id === this.selectedSosAlert.id);
+          this.selectedSosAlert = fresh || this.sosAlerts[0] || null;
+        } else {
+          this.selectedSosAlert = this.activeSosList[0] || this.sosAlerts[0] || null;
+        }
+      } catch (err) {
+        console.error('Failed to load SOS alerts:', err);
+      }
+    },
+    onRealtimeSosAlert() {
+      if (this.isAdminUser) {
+        this.loadSosAlerts();
+      }
+    },
+    selectSosAlert(al) {
+      this.selectedSosAlert = al;
+      this.sosResolveNote = '';
+    },
+    openSosIncident(al) {
+      this.activeSection = 'sos';
+      if (al) this.selectedSosAlert = al;
+      this.loadSosAlerts();
+    },
+    async resolveAdminSos(alertId, status) {
+      this.resolvingSosId = alertId;
+      try {
+        await apiRequest(`/admin/sos-alerts/${alertId}/resolve`, {
+          method: 'POST',
+          body: { status, notes: this.sosResolveNote },
+        });
+        this.sosResolveNote = '';
+        await this.loadSosAlerts();
+        this.$store.dispatch('notification/pushToast', {
+          title: 'SOS Incident Updated',
+          message: `Incident #${alertId} marked as ${status.replace('_', ' ')}.`,
+          variant: 'success',
+        });
+      } catch (err) {
+        this.$store.dispatch('notification/pushToast', {
+          title: 'Update Failed',
+          message: err.message || 'Unable to resolve incident.',
+          variant: 'error',
+        });
+      } finally {
+        this.resolvingSosId = null;
       }
     },
     async refreshLiveOps() {
@@ -902,7 +1216,32 @@ export default {
 }
 .tx-ops-trip-btn.is-selected {
   border-color: var(--tx-accent);
-  background: rgba(198, 255, 0, 0.08);
+  background: var(--tx-accent-soft);
+}
+.tx-ops-trip-btn.is-sos-active {
+  border-color: var(--tx-error-border);
+  background: var(--tx-error-soft);
+}
+.tx-sos-count-badge {
+  background: var(--tx-error);
+  color: #FFFFFF;
+  font-size: 11px;
+  font-weight: 800;
+  padding: 1px 6px;
+  border-radius: 999px;
+}
+.tx-admin-sos-banner {
+  background: #B91C1C;
+  color: #FFFFFF;
+  border-radius: 14px;
+  padding: 12px 16px;
+  margin-bottom: 18px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  box-shadow: 0 8px 24px rgba(185, 28, 28, 0.35);
 }
 @media (max-width: 900px) {
   .tx-admin-layout { grid-template-columns: 1fr; }

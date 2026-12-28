@@ -150,11 +150,27 @@
         </div>
 
         <div v-if="selectedReceipt.rating" class="tx-surface-sub" style="padding: 12px 14px; margin-top: 12px;">
-          <div style="display: flex; justify-content: space-between; align-items: center;">
+          <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap;">
             <strong style="font-size: 13px;">Your Feedback</strong>
-            <span class="tx-mono" style="color: var(--tx-accent-text); font-weight: 700;">{{ selectedReceipt.rating.score }}/5 ★</span>
+            <div style="display: flex; align-items: center; gap: 8px;">
+              <span v-if="Number(selectedReceipt.rating.tipAmount || 0) > 0" class="tx-status-tag tx-status-tag--success tx-num">
+                Tip €{{ Number(selectedReceipt.rating.tipAmount).toFixed(2) }}
+              </span>
+              <span class="tx-mono" style="color: var(--tx-accent-text); font-weight: 700;">{{ selectedReceipt.rating.score }}/5 ★</span>
+            </div>
           </div>
-          <div v-if="selectedReceipt.rating.tags && selectedReceipt.rating.tags.length" class="tx-muted" style="font-size: 12.5px; margin-top: 4px;">
+          <div v-if="selectedReceipt.rating.compliments && selectedReceipt.rating.compliments.length" style="display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px;">
+            <span
+              v-for="badgeId in selectedReceipt.rating.compliments"
+              :key="badgeId"
+              class="tx-status-tag tx-status-tag--accent"
+              style="gap: 4px;"
+            >
+              <i class="material-icons" style="font-size: 13px;">{{ getComplimentMeta(badgeId).icon }}</i>
+              {{ getComplimentMeta(badgeId).label }}
+            </span>
+          </div>
+          <div v-if="selectedReceipt.rating.tags && selectedReceipt.rating.tags.length" class="tx-muted" style="font-size: 12.5px; margin-top: 6px;">
             {{ selectedReceipt.rating.tags.join(' · ') }}
           </div>
           <div v-if="selectedReceipt.rating.comment" style="font-size: 13px; margin-top: 4px;">
@@ -193,6 +209,7 @@
 <script>
 import { apiRequest } from '../services/api';
 import PostRideFeedbackModal from '../components/PostRideFeedbackModal.vue';
+import { getComplimentMeta } from '../constants/compliments';
 
 export default {
   name: 'RideHistoryPage',
@@ -267,6 +284,9 @@ export default {
     async onFeedbackSubmitted() {
       this.feedbackBooking = null;
       await this.fetchHistory(this.pagination.page || 1);
+    },
+    getComplimentMeta(id) {
+      return getComplimentMeta(id);
     },
   },
 };

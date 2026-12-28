@@ -97,12 +97,18 @@ export default {
       await dispatch('fetchEarnings');
       return res;
     },
-    async requestPayout({ dispatch }, { amount, bankAccount }) {
+    async requestPayout({ commit, dispatch }, { amount, bankAccount }) {
       const res = await apiRequest('/driver/payouts', {
         method: 'POST',
         body: { amount, bankAccount },
       });
-      await dispatch('fetchEarnings');
+      if (res && res.walletBalance !== undefined) {
+        commit('SET_WALLET', res.walletBalance, { root: true });
+      }
+      await Promise.all([
+        dispatch('fetchEarnings'),
+        dispatch('refreshProfile', null, { root: true }),
+      ]);
       return res;
     },
 

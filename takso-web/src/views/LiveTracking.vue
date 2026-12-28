@@ -127,11 +127,27 @@
           <div v-if="booking.status === 'COMPLETED' && booking.rating" class="tx-surface-sub" style="padding: 12px 14px; margin-top: 14px;">
             <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap;">
               <span style="font-size: 13px; font-weight: 700;">Your Ride Feedback</span>
-              <span class="tx-mono" style="color: var(--tx-accent-text); font-weight: 700;">
-                {{ booking.rating.score }}/5 ★
+              <div style="display: flex; align-items: center; gap: 8px;">
+                <span v-if="Number(booking.rating.tipAmount || 0) > 0" class="tx-status-tag tx-status-tag--success tx-num">
+                  Tip €{{ Number(booking.rating.tipAmount).toFixed(2) }}
+                </span>
+                <span class="tx-mono" style="color: var(--tx-accent-text); font-weight: 700;">
+                  {{ booking.rating.score }}/5 ★
+                </span>
+              </div>
+            </div>
+            <div v-if="booking.rating.compliments && booking.rating.compliments.length > 0" style="display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px;">
+              <span
+                v-for="badgeId in booking.rating.compliments"
+                :key="badgeId"
+                class="tx-status-tag tx-status-tag--accent"
+                style="gap: 4px;"
+              >
+                <i class="material-icons" style="font-size: 13px;">{{ getComplimentMeta(badgeId).icon }}</i>
+                {{ getComplimentMeta(badgeId).label }}
               </span>
             </div>
-            <div v-if="booking.rating.tags && booking.rating.tags.length > 0" class="tx-muted" style="font-size: 12.5px; margin-top: 4px;">
+            <div v-if="booking.rating.tags && booking.rating.tags.length > 0" class="tx-muted" style="font-size: 12.5px; margin-top: 6px;">
               {{ booking.rating.tags.join(' · ') }}
             </div>
             <div v-if="booking.rating.comment" style="font-size: 13px; margin-top: 4px;">
@@ -252,7 +268,7 @@
       v-model="chatModalOpen"
       :booking-id="booking.id"
       :peer-name="booking.driver ? booking.driver.fullName : 'Driver'"
-      :current-user="$store.getters['user'] || { id: booking.customerId }"
+      :current-user="$store.getters.userProfile || { id: booking.customerId }"
     />
   </div>
 </template>
@@ -263,6 +279,7 @@ import PostRideFeedbackModal from '../components/PostRideFeedbackModal.vue';
 import SosEmergencyModal from '../components/SosEmergencyModal.vue';
 import ChatModal from '../components/ChatModal.vue';
 import { joinBookingRoom, leaveBookingRoom } from '../services/realtime';
+import { getComplimentMeta } from '../constants/compliments';
 
 export default {
   name: 'LiveTrackingPage',
@@ -484,6 +501,9 @@ export default {
     },
     onSosTriggered(res) {
       this.activeSosAlert = (res && res.alert) || null;
+    },
+    getComplimentMeta(id) {
+      return getComplimentMeta(id);
     },
   },
 };

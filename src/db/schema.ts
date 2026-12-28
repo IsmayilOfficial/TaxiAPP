@@ -144,6 +144,8 @@ export const ratings = pgTable(
     raterRole: text('rater_role').notNull().default('customer'), // customer | driver
     score: integer('score').notNull(),
     tags: text('tags').notNull().default('[]'),
+    compliments: text('compliments').notNull().default('[]'),
+    tipAmount: doublePrecision('tip_amount').notNull().default(0),
     comment: text('comment').default(''),
     createdAt: timestamp('created_at').defaultNow().notNull(),
   },

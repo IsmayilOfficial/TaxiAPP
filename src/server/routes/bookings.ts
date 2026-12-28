@@ -51,7 +51,33 @@ export function serializeRatingRow(row: typeof ratings.$inferSelect) {
   return {
     ...row,
     tags: parseRatingTags(row.tags),
+    compliments: parseRatingTags(row.compliments),
+    tipAmount: Number(row.tipAmount || 0),
   };
+}
+
+const VALID_COMPLIMENTS = new Set([
+  'smooth_operator',
+  'spotless_cabin',
+  'great_conversation',
+  'city_navigator',
+  'above_and_beyond',
+  'always_on_time',
+]);
+
+function sanitizeCompliments(rawCompliments: unknown): string[] {
+  if (!Array.isArray(rawCompliments)) return [];
+  const cleaned: string[] = [];
+  const seen = new Set<string>();
+  for (const item of rawCompliments) {
+    if (typeof item !== 'string') continue;
+    const badge = item.trim().toLowerCase();
+    if (!VALID_COMPLIMENTS.has(badge) || seen.has(badge)) continue;
+    seen.add(badge);
+    cleaned.push(badge);
+    if (cleaned.length >= 6) break;
+  }
+  return cleaned;
 }
 
 function sanitizeFeedbackTags(rawTags: unknown): string[] {
@@ -1209,9 +1235,17 @@ router.post('/bookings/:id/rate', requireAuth, async (req: AuthRequest, res) => 
     const score = Math.round(Number(body.score));
     const comment = String(body.comment || '').trim().slice(0, 500);
     const cleanTags = sanitizeFeedbackTags(body.tags);
+    const cleanCompliments = sanitizeCompliments(body.compliments);
+    const rawTip = body.tipAmount !== undefined ? Number(body.tipAmount) : 0;
+    const tipAmount = Number.isFinite(rawTip) ? Number(rawTip.toFixed(2)) : NaN;
 
     if (Number.isNaN(score) || score < 1 || score > 5) {
       res.status(422).json({ error: 'Score must be an integer between 1 and 5' });
+      return;
+    }
+
+    if (Number.isNaN(tipAmount) || tipAmount < 0 || tipAmount > 100) {
+      res.status(422).json({ error: 'Tip amount must be between €0.00 and €100.00' });
       return;
     }
 
@@ -1244,6 +1278,10 @@ router.post('/bookings/:id/rate', requireAuth, async (req: AuthRequest, res) => 
         return { status: 422 as const, error: 'Booking has no assigned driver to review' };
       }
 
+      if (raterRole === 'driver' && tipAmount > 0) {
+        return { status: 400 as const, error: 'Only passengers can send a tip to their driver' };
+      }
+
       const [existing] = await tx
         .select()
         .from(ratings)
@@ -1251,6 +1289,58 @@ router.post('/bookings/:id/rate', requireAuth, async (req: AuthRequest, res) => 
         .limit(1);
       if (existing) {
         return { status: 409 as const, error: 'Feedback has already been submitted for this trip' };
+      }
+
+      const appliedTip = raterRole === 'customer' ? tipAmount : 0;
+      const appliedCompliments = raterRole === 'customer' ? cleanCompliments : [];
+      let updatedActorWallet = req.currentUser!.walletBalance;
+
+      if (appliedTip > 0) {
+        const [debitedCustomer] = await tx
+          .update(users)
+          .set({
+            walletBalance: sql`ROUND((${users.walletBalance} - ${appliedTip})::numeric, 2)::double precision`,
+            updatedAt: new Date(),
+          })
+          .where(and(eq(users.id, booking.customerId), gte(users.walletBalance, appliedTip)))
+          .returning();
+
+        if (!debitedCustomer) {
+          return {
+            status: 409 as const,
+            error: `Insufficient wallet balance for a €${appliedTip.toFixed(2)} tip. Top up your wallet or select No tip.`,
+          };
+        }
+        updatedActorWallet = debitedCustomer.walletBalance;
+
+        await tx
+          .update(users)
+          .set({
+            walletBalance: sql`ROUND((${users.walletBalance} + ${appliedTip})::numeric, 2)::double precision`,
+            updatedAt: new Date(),
+          })
+          .where(eq(users.id, booking.driverId));
+
+        await tx.insert(transactions).values([
+          {
+            userId: booking.customerId,
+            bookingId: booking.id,
+            type: 'ride_tip',
+            amount: -appliedTip,
+            platformCommission: 0,
+            driverPayout: 0,
+            description: `Driver tip for trip ${booking.bookingCode}`,
+          },
+          {
+            userId: booking.driverId,
+            bookingId: booking.id,
+            type: 'driver_tip',
+            amount: appliedTip,
+            platformCommission: 0,
+            driverPayout: appliedTip,
+            description: `100% passenger tip for trip ${booking.bookingCode}`,
+          },
+        ]);
       }
 
       const [inserted] = await tx
@@ -1262,12 +1352,14 @@ router.post('/bookings/:id/rate', requireAuth, async (req: AuthRequest, res) => 
           raterRole,
           score,
           tags: JSON.stringify(cleanTags),
+          compliments: JSON.stringify(appliedCompliments),
+          tipAmount: appliedTip,
           comment,
         })
         .returning();
 
       let updatedAverage = score;
-      let recipientUserId = raterRole === 'customer' ? booking.driverId : booking.customerId;
+      const recipientUserId = raterRole === 'customer' ? booking.driverId : booking.customerId;
 
       if (raterRole === 'customer') {
         const [drvProfile] = await tx
@@ -1307,6 +1399,8 @@ router.post('/bookings/:id/rate', requireAuth, async (req: AuthRequest, res) => 
         }
       }
 
+      const tipNote = appliedTip > 0 ? ` + €${appliedTip.toFixed(2)} tip` : '';
+      const badgeNote = appliedCompliments.length > 0 ? ` · ${appliedCompliments.length} compliment badge(s)` : '';
       const [notif] = await tx
         .insert(notifications)
         .values({
@@ -1314,11 +1408,11 @@ router.post('/bookings/:id/rate', requireAuth, async (req: AuthRequest, res) => 
           bookingId: booking.id,
           title:
             raterRole === 'customer'
-              ? `New ${score}★ Passenger Review`
+              ? `New ${score}★ Review${tipNote}`
               : `Driver Rated Your Trip ${score}★`,
           message:
             raterRole === 'customer'
-              ? `Rider left ${score}/5 feedback for trip ${booking.bookingCode}${cleanTags.length ? ` (${cleanTags.join(', ')})` : ''}.`
+              ? `Rider left ${score}/5 feedback for trip ${booking.bookingCode}${tipNote}${badgeNote}${cleanTags.length ? ` (${cleanTags.join(', ')})` : ''}.`
               : `Your driver left ${score}/5 feedback for trip ${booking.bookingCode}${cleanTags.length ? ` (${cleanTags.join(', ')})` : ''}.`,
           type: raterRole === 'customer' ? 'driver' : 'booking',
         })
@@ -1332,6 +1426,9 @@ router.post('/bookings/:id/rate', requireAuth, async (req: AuthRequest, res) => 
         updatedAverage,
         recipientUserId,
         notif,
+        appliedTip,
+        appliedCompliments,
+        updatedActorWallet,
       };
     });
 
@@ -1345,7 +1442,7 @@ router.post('/bookings/:id/rate', requireAuth, async (req: AuthRequest, res) => 
       'RIDE_FEEDBACK_SUBMITTED',
       'booking',
       result.booking.id,
-      `${result.raterRole} rated ${result.booking.bookingCode} ${score}/5${cleanTags.length ? ` [${cleanTags.join(', ')}]` : ''}`,
+      `${result.raterRole} rated ${result.booking.bookingCode} ${score}/5${result.appliedTip > 0 ? ` tip €${result.appliedTip.toFixed(2)}` : ''}${result.appliedCompliments.length ? ` badges [${result.appliedCompliments.join(', ')}]` : ''}${cleanTags.length ? ` tags [${cleanTags.join(', ')}]` : ''}`,
       req.ip
     );
 
@@ -1358,6 +1455,7 @@ router.post('/bookings/:id/rate', requireAuth, async (req: AuthRequest, res) => 
     res.status(201).json({
       rating: serializeRatingRow(result.rating),
       averageRating: result.updatedAverage,
+      walletBalance: result.updatedActorWallet,
       booking: hydrated[0],
     });
   } catch (err) {

@@ -232,17 +232,22 @@ export default {
         body: { rate: payload },
       });
     },
-    async submitRideFeedback({ state, commit, dispatch }, { bookingId, score, tags, comment }) {
+    async submitRideFeedback({ state, commit, dispatch }, { bookingId, score, tags, compliments, tipAmount, comment }) {
       const res = await apiRequest(`/bookings/${bookingId}/rate`, {
         method: 'POST',
         body: {
           score,
           tags: Array.isArray(tags) ? tags : [],
+          compliments: Array.isArray(compliments) ? compliments : [],
+          tipAmount: Number(tipAmount || 0),
           comment: comment || '',
         },
       });
       if (res && res.booking && state.activeBooking && state.activeBooking.id === res.booking.id) {
         commit('SET_ACTIVE_BOOKING', res.booking);
+      }
+      if (res && res.walletBalance !== undefined) {
+        commit('SET_WALLET', res.walletBalance, { root: true });
       }
       dispatch('refreshProfile', null, { root: true });
       return res;
@@ -286,8 +291,23 @@ export default {
         dispatch('refreshProfile', null, { root: true });
       }
     },
-    handleRealtimeSosAlert({ state, commit, dispatch }, alert) {
+    handleRealtimeSosAlert({ state, commit, dispatch, rootGetters }, alert) {
       if (!alert) return;
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('taxiapp:sos-alert', { detail: alert }));
+      }
+      const role = rootGetters.role;
+      if ((role === 3 || role === 4) && alert.status === 'ACTIVE') {
+        dispatch(
+          'notification/pushToast',
+          {
+            title: `SOS INCIDENT · ${alert.bookingCode || ''}`,
+            message: `${alert.role === 'driver' ? 'Driver' : 'Rider'} triggered SOS at [${Number(alert.latitude).toFixed(4)}, ${Number(alert.longitude).toFixed(4)}].`,
+            variant: 'error',
+          },
+          { root: true }
+        );
+      }
       if (state.activeBooking && state.activeBooking.id === alert.bookingId) {
         if (alert.status === 'ACTIVE') {
           commit('SET_ACTIVE_SOS_ALERT', alert);

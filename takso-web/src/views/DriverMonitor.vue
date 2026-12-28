@@ -210,6 +210,14 @@
                   </button>
                   <button
                     type="button"
+                    class="tx-btn tx-btn-secondary tx-btn-sm"
+                    @click="driverChatOpen = true"
+                  >
+                    <i class="material-icons" style="font-size: 15px;">chat</i>
+                    Chat
+                  </button>
+                  <button
+                    type="button"
                     class="tx-btn tx-btn-danger tx-btn-sm"
                     @click="driverSosOpen = true"
                   >
@@ -365,8 +373,200 @@
             </div>
           </div>
 
+          <!-- Shift Cash vs Wallet & Withdrawn Summary -->
+          <div v-if="earnings.summary" class="tx-card" style="margin-bottom: 20px;">
+            <div style="display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 12px;">
+              <div>
+                <div class="tx-kicker">SHIFT PERFORMANCE TELEMETRY</div>
+                <h3 style="margin: 2px 0 0; font-size: 17px;">Completed Trips Breakdown ({{ earnings.summary.totalRides }} rides)</h3>
+              </div>
+              <span class="tx-mono tx-muted" style="font-size: 12.5px;">
+                Total Gross Fares: €{{ Number(earnings.summary.totalGross || 0).toFixed(2) }}
+              </span>
+            </div>
+            <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(155px, 1fr)); gap: 12px;">
+              <div class="tx-surface-sub" style="padding: 12px 14px;">
+                <div class="tx-label">Wallet Fares</div>
+                <div class="tx-num" style="font-size: 20px; font-weight: 700;">
+                  €{{ Number(earnings.summary.walletFares || 0).toFixed(2) }}
+                </div>
+              </div>
+              <div class="tx-surface-sub" style="padding: 12px 14px;">
+                <div class="tx-label">Cash Collected</div>
+                <div class="tx-num" style="font-size: 20px; font-weight: 700;">
+                  €{{ Number(earnings.summary.cashCollected || 0).toFixed(2) }}
+                </div>
+              </div>
+              <div class="tx-surface-sub" style="padding: 12px 14px;">
+                <div class="tx-label">Platform Fee (15%)</div>
+                <div class="tx-num" style="font-size: 20px; font-weight: 700;">
+                  €{{ Number(earnings.summary.platformCommission || 0).toFixed(2) }}
+                </div>
+              </div>
+              <div class="tx-surface-sub" style="padding: 12px 14px;">
+                <div class="tx-label">Passenger Tips (100%)</div>
+                <div class="tx-num" style="font-size: 20px; font-weight: 700; color: var(--tx-success);">
+                  €{{ Number(earnings.summary.totalTips || 0).toFixed(2) }}
+                </div>
+              </div>
+              <div class="tx-surface-sub" style="padding: 12px 14px;">
+                <div class="tx-label">Total Withdrawn</div>
+                <div class="tx-num" style="font-size: 20px; font-weight: 700; color: var(--tx-accent-text);">
+                  €{{ Number(earnings.summary.totalWithdrawn || 0).toFixed(2) }}
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Passenger Compliment Badges Recognition -->
+          <div class="tx-card" style="margin-bottom: 20px;">
+            <div style="display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 12px;">
+              <div>
+                <div class="tx-kicker">RIDER RECOGNITION</div>
+                <h3 style="margin: 2px 0 0; font-size: 17px;">Driver Compliment Badges</h3>
+              </div>
+              <span class="tx-mono tx-muted" style="font-size: 12px;">Earned from completed trip reviews</span>
+            </div>
+            <div class="tx-grid-3">
+              <div
+                v-for="badge in complimentBadges"
+                :key="badge.id"
+                class="tx-surface-sub"
+                style="padding: 12px 14px; display: flex; align-items: center; justify-content: space-between; gap: 10px;"
+              >
+                <div style="display: flex; align-items: center; gap: 10px; min-width: 0;">
+                  <span
+                    style="width: 34px; height: 34px; border-radius: 10px; background: var(--tx-accent-soft); color: var(--tx-accent-text); display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0;"
+                  >
+                    <i class="material-icons" style="font-size: 18px;">{{ badge.icon }}</i>
+                  </span>
+                  <div style="min-width: 0;">
+                    <div style="font-weight: 700; font-size: 13px;">{{ badge.label }}</div>
+                    <div class="tx-muted" style="font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">{{ badge.hint }}</div>
+                  </div>
+                </div>
+                <span class="tx-status-tag tx-status-tag--accent tx-num">
+                  {{ Number((earnings.complimentCounts && earnings.complimentCounts[badge.id]) || 0) }}
+                </span>
+              </div>
+            </div>
+          </div>
+
+          <!-- IBAN Payout Withdrawal Form + History -->
+          <div class="tx-grid-2" style="margin-bottom: 20px;">
+            <div class="tx-card">
+              <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; margin-bottom: 12px;">
+                <div>
+                  <div class="tx-kicker">BANK SETTLEMENT</div>
+                  <h3 style="margin: 2px 0 0; font-size: 18px;">Withdraw to IBAN</h3>
+                </div>
+                <span class="tx-status-tag tx-status-tag--accent tx-num">
+                  Avail €{{ Number(earnings.walletBalance || 0).toFixed(2) }}
+                </span>
+              </div>
+              <p class="tx-muted" style="font-size: 12.5px; margin: 0 0 14px;">
+                Transfer available driver wallet funds directly to your verified SEPA IBAN account. Minimum withdrawal is €1.00.
+              </p>
+
+              <form @submit.prevent="submitPayout" style="display: flex; flex-direction: column; gap: 12px;">
+                <div>
+                  <label class="tx-label">Destination IBAN</label>
+                  <input
+                    v-model.trim="payoutForm.bankAccount"
+                    type="text"
+                    class="tx-input tx-mono"
+                    placeholder="EE382200221020145685"
+                    autocomplete="off"
+                    required
+                  />
+                </div>
+                <div>
+                  <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px;">
+                    <label class="tx-label" style="margin: 0;">Withdrawal Amount (EUR)</label>
+                    <button
+                      type="button"
+                      class="tx-btn tx-btn-ghost tx-btn-sm"
+                      style="padding: 2px 8px; font-size: 11px;"
+                      :disabled="Number(earnings.walletBalance || 0) < 1"
+                      @click="setMaxPayout"
+                    >
+                      Use Max (€{{ Number(earnings.walletBalance || 0).toFixed(2) }})
+                    </button>
+                  </div>
+                  <input
+                    v-model="payoutForm.amount"
+                    type="number"
+                    min="1"
+                    step="0.01"
+                    class="tx-input tx-num"
+                    placeholder="25.00"
+                    required
+                  />
+                </div>
+
+                <div v-if="payoutError" class="tx-modal-error" style="margin-top: 0;">
+                  <i class="material-icons" style="font-size: 16px;">error_outline</i>
+                  <span>{{ payoutError }}</span>
+                </div>
+
+                <button
+                  type="submit"
+                  class="tx-btn tx-btn-primary"
+                  :disabled="submittingPayout || Number(earnings.walletBalance || 0) < 1"
+                  style="align-self: flex-start;"
+                >
+                  <i class="material-icons" style="font-size: 17px;">account_balance</i>
+                  {{ submittingPayout ? 'Processing Transfer...' : 'Request IBAN Payout' }}
+                </button>
+              </form>
+            </div>
+
+            <div class="tx-card">
+              <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px;">
+                <div>
+                  <div class="tx-kicker">TRANSFER ARCHIVE</div>
+                  <h3 style="margin: 2px 0 0; font-size: 18px;">IBAN Payout History</h3>
+                </div>
+                <span class="tx-mono tx-muted" style="font-size: 12px;">
+                  {{ (earnings.payouts || []).length }} transfer{{ (earnings.payouts || []).length === 1 ? '' : 's' }}
+                </span>
+              </div>
+
+              <div v-if="!earnings.payouts || earnings.payouts.length === 0" class="tx-empty">
+                No IBAN withdrawals requested yet.
+              </div>
+              <div v-else class="tx-table-wrap">
+                <table class="tx-table">
+                  <thead>
+                    <tr>
+                      <th>Reference</th>
+                      <th>IBAN</th>
+                      <th>Amount</th>
+                      <th>Status</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr v-for="p in earnings.payouts" :key="p.id">
+                      <td>
+                        <div class="tx-mono" style="font-weight: 700; font-size: 12px;">{{ p.payoutRef }}</div>
+                        <div class="tx-muted" style="font-size: 11px;">{{ new Date(p.processedAt || p.createdAt).toLocaleDateString() }}</div>
+                      </td>
+                      <td class="tx-mono" style="font-size: 12px;">{{ maskIban(p.bankAccount) }}</td>
+                      <td class="tx-num" style="font-weight: 700;">€{{ Number(p.amount || 0).toFixed(2) }}</td>
+                      <td>
+                        <span class="tx-status-tag tx-status-tag--success">
+                          {{ (p.status || 'processed').toUpperCase() }}
+                        </span>
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+
           <div class="tx-card">
-            <h3 style="margin: 0 0 14px;">Payout Ledger</h3>
+            <h3 style="margin: 0 0 14px;">Payout &amp; Settlement Ledger</h3>
             <div v-if="earnings.transactions.length === 0" class="tx-empty">No payout transactions recorded yet.</div>
             <div v-else class="tx-table-wrap">
               <table class="tx-table">
@@ -376,21 +576,44 @@
                     <th>Settlement</th>
                     <th>Description</th>
                     <th>Platform Fee (15%)</th>
-                    <th>Driver Share (85%)</th>
+                    <th>Driver Impact</th>
                   </tr>
                 </thead>
                 <tbody>
                   <tr v-for="tx in earnings.transactions" :key="tx.id">
                     <td class="tx-mono" style="font-size: 12px;">{{ new Date(tx.createdAt).toLocaleString() }}</td>
                     <td>
-                      <span class="tx-status-tag" :class="tx.type === 'driver_cash_collected' ? 'tx-status-tag--warning' : 'tx-status-tag--success'">
-                        {{ tx.type === 'driver_cash_collected' ? 'Cash Confirmed' : 'Wallet Payout' }}
+                      <span
+                        class="tx-status-tag"
+                        :class="
+                          tx.type === 'payout'
+                            ? 'tx-status-tag--accent'
+                            : tx.type === 'driver_cash_collected'
+                              ? 'tx-status-tag--warning'
+                              : 'tx-status-tag--success'
+                        "
+                      >
+                        {{
+                          tx.type === 'payout'
+                            ? 'IBAN Withdrawal'
+                            : tx.type === 'driver_tip'
+                              ? 'Passenger Tip'
+                              : tx.type === 'driver_cash_collected'
+                                ? 'Cash Confirmed'
+                                : 'Wallet Earning'
+                        }}
                       </span>
                     </td>
                     <td>{{ tx.description }}</td>
                     <td class="tx-num tx-muted">€{{ Number(tx.platformCommission).toFixed(2) }}</td>
-                    <td class="tx-num" style="font-weight: 700; color: var(--tx-success);">
-                      +€{{ Number(tx.driverPayout).toFixed(2) }}
+                    <td
+                      class="tx-num"
+                      :style="{
+                        fontWeight: 700,
+                        color: tx.type === 'payout' ? 'var(--tx-text)' : 'var(--tx-success)'
+                      }"
+                    >
+                      {{ tx.type === 'payout' ? `-€${Math.abs(Number(tx.driverPayout)).toFixed(2)}` : `+€${Number(tx.driverPayout).toFixed(2)}` }}
                     </td>
                   </tr>
                 </tbody>
@@ -603,9 +826,18 @@
     <!-- SOS Emergency Modal -->
     <sos-emergency-modal
       :visible="driverSosOpen"
-      :booking="dash.activeRide"
+      :booking="dash ? dash.activeRide : null"
       :live-coords="liveCoords"
       @close="driverSosOpen = false"
+    />
+
+    <!-- In-App Trip Chat Modal -->
+    <chat-modal
+      v-if="dash && dash.activeRide"
+      v-model="driverChatOpen"
+      :booking-id="dash.activeRide.id"
+      :peer-name="dash.activeRide.customerName || 'Rider'"
+      :current-user="$store.getters.userProfile || { id: dash.profile ? dash.profile.userId : 0 }"
     />
   </div>
 </template>
@@ -614,22 +846,28 @@
 import InteractiveRouteMap from '../components/InteractiveRouteMap.vue';
 import PostRideFeedbackModal from '../components/PostRideFeedbackModal.vue';
 import SosEmergencyModal from '../components/SosEmergencyModal.vue';
+import ChatModal from '../components/ChatModal.vue';
+import { DRIVER_COMPLIMENT_BADGES } from '../constants/compliments';
 
 export default {
   name: 'DriverMonitorPage',
-  components: { InteractiveRouteMap, PostRideFeedbackModal, SosEmergencyModal },
+  components: { InteractiveRouteMap, PostRideFeedbackModal, SosEmergencyModal, ChatModal },
   data() {
     return {
       activeTab: 'dispatch',
       completingRideId: null,
       confirmingCashId: null,
       driverSosOpen: false,
+      driverChatOpen: false,
       cashModalBooking: null,
       cashModalNote: '',
       cashModalAttested: false,
       cashModalError: '',
       cashNotePresets: ['Exact cash received', 'Change provided', 'Rider receipt confirmed'],
       feedbackBooking: null,
+      payoutForm: { bankAccount: '', amount: '' },
+      submittingPayout: false,
+      payoutError: '',
       routePolyline: '',
       lastRouteKey: '',
       gpsStreaming: false,
@@ -638,6 +876,7 @@ export default {
       liveCoords: null,
       driverForm: { fullName: '', mobileNumber: '', licenseNumber: '' },
       vehicleForm: { make: '', model: '', plateNumber: '', year: 2024, color: '', category: 'Economy' },
+      complimentBadges: DRIVER_COMPLIMENT_BADGES,
     };
   },
   computed: {
@@ -974,6 +1213,59 @@ export default {
     async saveVehicle() {
       await this.$store.dispatch('driver/updateVehicle', this.vehicleForm);
       this.$store.dispatch('notification/pushToast', { title: 'Saved', message: 'Vehicle details updated.', variant: 'success' });
+    },
+    setMaxPayout() {
+      const avail = Number((this.earnings && this.earnings.walletBalance) || 0);
+      this.payoutForm.amount = avail > 0 ? avail.toFixed(2) : '';
+      this.payoutError = '';
+    },
+    maskIban(iban) {
+      const clean = String(iban || '').replace(/\s+/g, '').toUpperCase();
+      if (clean.length <= 8) return clean;
+      return `${clean.slice(0, 4)} •••• ${clean.slice(-4)}`;
+    },
+    async submitPayout() {
+      this.payoutError = '';
+      const cleanIban = String(this.payoutForm.bankAccount || '').replace(/\s+/g, '').toUpperCase();
+      const amount = Number(Number(this.payoutForm.amount).toFixed(2));
+      const available = Number((this.earnings && this.earnings.walletBalance) || 0);
+
+      if (!/^[A-Z]{2}[0-9A-Z]{12,30}$/.test(cleanIban)) {
+        this.payoutError = 'Enter a valid SEPA IBAN (e.g. EE382200221020145685).';
+        return;
+      }
+      if (!Number.isFinite(amount) || amount < 1) {
+        this.payoutError = 'Minimum withdrawal amount is €1.00.';
+        return;
+      }
+      if (amount > available) {
+        this.payoutError = `Amount exceeds available wallet balance (€${available.toFixed(2)}).`;
+        return;
+      }
+
+      this.submittingPayout = true;
+      try {
+        const res = await this.$store.dispatch('driver/requestPayout', {
+          amount,
+          bankAccount: cleanIban,
+        });
+        const ref = (res && res.data && res.data.payoutRef) || 'PAYOUT';
+        this.payoutForm.amount = '';
+        this.$store.dispatch('notification/pushToast', {
+          title: 'IBAN Payout Processed',
+          message: `€${amount.toFixed(2)} transferred (${ref}).`,
+          variant: 'success',
+        });
+      } catch (err) {
+        this.payoutError = err.message || 'Unable to process payout request.';
+        this.$store.dispatch('notification/pushToast', {
+          title: 'Payout Failed',
+          message: this.payoutError,
+          variant: 'error',
+        });
+      } finally {
+        this.submittingPayout = false;
+      }
     },
   },
 };
