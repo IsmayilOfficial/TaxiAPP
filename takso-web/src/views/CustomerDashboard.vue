@@ -49,7 +49,7 @@
       <div class="tx-grid-4" style="margin-bottom: 22px;">
         <div class="tx-card">
           <div class="tx-label">Wallet Balance</div>
-          <div class="tx-num" style="font-size: 28px; font-weight: 700; color: var(--tx-accent);">
+          <div class="tx-num" style="font-size: 28px; font-weight: 700; color: var(--tx-accent-text);">
             €{{ Number(dash.spending.walletBalance).toFixed(2) }}
           </div>
           <div class="tx-muted" style="font-size: 12.5px; margin-top: 4px;">Preloaded credit (top-ups disabled)</div>
@@ -116,7 +116,7 @@
           <div style="display: flex; flex-direction: column; gap: 10px;">
             <div v-for="promo in dash.promotions" :key="promo.id" class="tx-surface-sub" style="padding: 12px 14px; display: flex; justify-content: space-between; align-items: center; gap: 12px;">
               <div>
-                <div class="tx-mono" style="color: var(--tx-accent); font-weight: 700; font-size: 13px;">
+                <div class="tx-mono" style="color: var(--tx-accent-text); font-weight: 700; font-size: 13px;">
                   {{ promo.code }} · {{ promo.discountPercent }}% OFF
                 </div>
                 <div style="font-weight: 600; font-size: 14px;">{{ promo.title }}</div>
@@ -181,7 +181,7 @@
                   >
                     Rate
                   </button>
-                  <span v-else-if="t.rating" class="tx-mono" style="font-size: 12px; color: var(--tx-accent); margin-right: 8px;">
+                  <span v-else-if="t.rating" class="tx-mono" style="font-size: 12px; color: var(--tx-accent-text); margin-right: 8px;">
                     {{ t.rating.score }}/5 ★
                   </span>
                   <router-link :to="`/tracking/${t.id}`" class="tx-btn tx-btn-ghost tx-btn-sm">Inspect</router-link>
@@ -265,7 +265,7 @@ export default {
   font-family: var(--tx-font-mono);
   font-size: 11px;
   font-weight: 700;
-  color: var(--tx-accent);
+  color: var(--tx-accent-text);
   letter-spacing: 0.08em;
 }
 .tx-dash-head {

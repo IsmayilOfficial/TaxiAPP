@@ -3,7 +3,7 @@
     <div v-if="loading" class="tx-skeleton" style="height: 360px;"></div>
 
     <div v-else-if="!booking" class="tx-empty">
-      <i class="material-icons" style="font-size: 38px; color: var(--tx-accent);">near_me</i>
+      <i class="material-icons" style="font-size: 38px; color: var(--tx-accent-text);">near_me</i>
       <h2 style="margin: 10px 0 6px;">No Active Ride</h2>
       <p class="tx-muted">Book a vehicle to monitor live dispatch, arrival countdown, and route progress.</p>
       <router-link to="/booktaxi" class="tx-btn tx-btn-primary" style="margin-top: 12px;">
@@ -86,7 +86,7 @@
             <div style="font-size: 13px; margin-top: 6px;">
               <strong class="tx-muted">DESTINATION:</strong> {{ booking.destinationAddress }}
             </div>
-            <div class="tx-mono" style="font-size: 12.5px; margin-top: 10px; color: var(--tx-accent);">
+            <div class="tx-mono" style="font-size: 12.5px; margin-top: 10px; color: var(--tx-accent-text);">
               {{ booking.distanceText }} · {{ booking.durationText }} · €{{ Number(booking.finalFare || booking.estimatedFare).toFixed(2) }} ({{ paymentLabel }})
             </div>
           </div>
@@ -127,7 +127,7 @@
           <div v-if="booking.status === 'COMPLETED' && booking.rating" class="tx-surface-sub" style="padding: 12px 14px; margin-top: 14px;">
             <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap;">
               <span style="font-size: 13px; font-weight: 700;">Your Ride Feedback</span>
-              <span class="tx-mono" style="color: var(--tx-accent); font-weight: 700;">
+              <span class="tx-mono" style="color: var(--tx-accent-text); font-weight: 700;">
                 {{ booking.rating.score }}/5 ★
               </span>
             </div>
@@ -187,7 +187,7 @@
               />
               <div>
                 <div style="font-weight: 700; font-size: 16px;">{{ booking.driver.fullName }}</div>
-                <div class="tx-mono" style="font-size: 12.5px; color: var(--tx-accent);">
+                <div class="tx-mono" style="font-size: 12.5px; color: var(--tx-accent-text);">
                   ★ {{ Number(booking.driver.averageRating || 4.8).toFixed(2) }} ({{ booking.driver.ratingCount || 0 }} ratings)
                 </div>
                 <div v-if="booking.vehicle" class="tx-muted" style="font-size: 13px; margin-top: 2px;">
@@ -494,7 +494,7 @@ export default {
   font-family: var(--tx-font-mono);
   font-size: 11px;
   font-weight: 700;
-  color: var(--tx-accent);
+  color: var(--tx-accent-text);
   letter-spacing: 0.08em;
 }
 .tx-stepper {

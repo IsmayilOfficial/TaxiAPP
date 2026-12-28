@@ -32,7 +32,7 @@
         class="tx-places-option"
         @mousedown.prevent="selectSuggestion(item)"
       >
-        <i class="material-icons" style="font-size: 17px; color: var(--tx-accent);">place</i>
+        <i class="material-icons" style="font-size: 17px; color: var(--tx-accent-text);">place</i>
         <div class="tx-places-option-text">
           <div class="tx-places-main">{{ item.mainText || item.address }}</div>
           <div v-if="item.secondaryText" class="tx-places-sub">{{ item.secondaryText }}</div>
@@ -171,7 +171,7 @@ export default {
   position: absolute;
   left: 12px;
   font-size: 18px;
-  color: var(--tx-accent);
+  color: var(--tx-accent-text);
   pointer-events: none;
 }
 .tx-places-input {
@@ -191,7 +191,7 @@ export default {
   align-items: center;
 }
 .tx-locate-btn:hover {
-  color: var(--tx-accent);
+  color: var(--tx-accent-text);
 }
 .tx-places-dropdown {
   position: absolute;

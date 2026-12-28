@@ -147,7 +147,7 @@ export default {
   font-family: var(--tx-font-mono);
   font-size: 11px;
   font-weight: 700;
-  color: var(--tx-accent);
+  color: var(--tx-accent-text);
   letter-spacing: 0.08em;
 }
 .tx-alert-err {

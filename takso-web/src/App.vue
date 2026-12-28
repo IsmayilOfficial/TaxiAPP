@@ -1,5 +1,5 @@
 <template>
-  <v-app :class="{ 'theme-light': isLightTheme }">
+  <v-app :dark="!isLightTheme" :light="isLightTheme" :class="isLightTheme ? 'theme-light' : 'theme-dark'">
     <!-- Sticky Google Maps Quota Exceeded Banner (Two-Tier Quota Handling) -->
     <div v-if="quotaExceeded" class="tx-quota-banner" role="alert">
       <div>
@@ -72,6 +72,7 @@ export default {
     },
   },
   mounted() {
+    this.$store.dispatch('initTheme');
     this.$store.dispatch('initUser');
     window.addEventListener('gmp-quota-exceeded', this.handleQuotaExceeded);
   },

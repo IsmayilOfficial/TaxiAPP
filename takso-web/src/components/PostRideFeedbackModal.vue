@@ -61,7 +61,7 @@
           </div>
 
           <div style="text-align: right; flex-shrink: 0;">
-            <div class="tx-num" style="font-weight: 700; font-size: 16px; color: var(--tx-accent);">
+            <div class="tx-num" style="font-weight: 700; font-size: 16px; color: var(--tx-accent-text);">
               €{{ Number(booking.finalFare || booking.estimatedFare || 0).toFixed(2) }}
             </div>
             <div class="tx-mono tx-muted" style="font-size: 11px;">
@@ -71,7 +71,7 @@
         </div>
 
         <div class="tx-fb-route">
-          <span class="tx-mono" style="font-size: 11.5px; color: var(--tx-accent);">{{ booking.bookingCode }}</span>
+          <span class="tx-mono" style="font-size: 11.5px; color: var(--tx-accent-text);">{{ booking.bookingCode }}</span>
           <span aria-hidden="true">·</span>
           <span>{{ booking.pickupAddress }} → {{ booking.destinationAddress }}</span>
         </div>
@@ -385,7 +385,7 @@ export default {
 .tx-fb-eyebrow {
   font-size: 12px;
   font-weight: 600;
-  color: var(--tx-accent);
+  color: var(--tx-accent-text);
   letter-spacing: 0.02em;
 }
 .tx-fb-title {
@@ -420,7 +420,7 @@ export default {
   border-radius: 12px;
   background: var(--tx-surface);
   border: 1px solid var(--tx-border-strong);
-  color: var(--tx-accent);
+  color: var(--tx-accent-text);
   font-family: var(--tx-font-display);
   font-weight: 700;
   font-size: 15px;
@@ -494,7 +494,7 @@ export default {
   outline-offset: 2px;
 }
 .tx-star-btn.is-filled {
-  color: var(--tx-accent);
+  color: var(--tx-accent-text);
   border-color: rgba(198, 255, 0, 0.45);
   background: rgba(198, 255, 0, 0.08);
 }

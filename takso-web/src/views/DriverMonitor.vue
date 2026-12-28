@@ -74,7 +74,7 @@
         <div class="tx-grid-4" style="margin-bottom: 20px;">
           <div class="tx-card">
             <div class="tx-label">Today's Payout</div>
-            <div class="tx-num" style="font-size: 26px; font-weight: 700; color: var(--tx-accent);">
+            <div class="tx-num" style="font-size: 26px; font-weight: 700; color: var(--tx-accent-text);">
               €{{ Number(dash.stats.todayEarnings).toFixed(2) }}
             </div>
           </div>
@@ -115,7 +115,7 @@
               <div v-else style="display: flex; flex-direction: column; gap: 12px;">
                 <div v-for="req in dash.incomingRequests" :key="req.id" class="tx-surface-sub" style="padding: 16px;">
                   <div style="display: flex; justify-content: space-between; align-items: center;">
-                    <span class="tx-mono" style="color: var(--tx-accent); font-weight: 700;">
+                    <span class="tx-mono" style="color: var(--tx-accent-text); font-weight: 700;">
                       {{ req.bookingCode }} · {{ req.vehicleCategory }}
                     </span>
                     <span class="tx-num" style="font-weight: 700;">
@@ -163,7 +163,7 @@
                   <div v-if="dash.activeRide.rideInstructions" style="margin-top: 4px;">
                     <strong>Note:</strong> {{ dash.activeRide.rideInstructions }}
                   </div>
-                  <div class="tx-mono" style="margin-top: 8px; color: var(--tx-accent);">
+                  <div class="tx-mono" style="margin-top: 8px; color: var(--tx-accent-text);">
                     Est. Fare €{{ Number(dash.activeRide.estimatedFare).toFixed(2) }} · Net Share (85%) €{{ (Number(dash.activeRide.estimatedFare) * 0.85).toFixed(2) }} · {{ (dash.activeRide.paymentMethod || 'wallet').toUpperCase() }}
                   </div>
                 </div>
@@ -330,7 +330,7 @@
               <span>
                 Current driver coordinates: <span class="tx-mono">{{ Number(driverMapLocation.lat).toFixed(4) }}, {{ Number(driverMapLocation.lng).toFixed(4) }}</span>
               </span>
-              <span v-if="gpsStreaming" class="tx-mono" style="color: var(--tx-accent);">● Broadcasting GPS telemetry</span>
+              <span v-if="gpsStreaming" class="tx-mono" style="color: var(--tx-accent-text);">● Broadcasting GPS telemetry</span>
             </div>
           </div>
         </div>
@@ -343,7 +343,7 @@
           <div class="tx-grid-4" style="margin-bottom: 20px;">
             <div class="tx-card">
               <div class="tx-label">Wallet Balance</div>
-              <div class="tx-num" style="font-size: 28px; font-weight: 700; color: var(--tx-accent);">
+              <div class="tx-num" style="font-size: 28px; font-weight: 700; color: var(--tx-accent-text);">
                 €{{ Number(earnings.walletBalance).toFixed(2) }}
               </div>
               <div class="tx-muted" style="font-size: 12px;">85% net share per completed trip</div>
@@ -485,7 +485,7 @@
 
         <div class="tx-surface-sub" style="padding: 14px; margin-top: 16px;">
           <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap;">
-            <span class="tx-mono" style="font-weight: 700; color: var(--tx-accent);">
+            <span class="tx-mono" style="font-weight: 700; color: var(--tx-accent-text);">
               {{ cashModalBooking.bookingCode }}
             </span>
             <span class="tx-status-tag tx-status-tag--warning">
@@ -504,7 +504,7 @@
         <div class="tx-cash-breakdown" style="margin-top: 14px;">
           <div class="tx-cash-breakdown-item">
             <span class="tx-label" style="margin-bottom: 4px;">Cash Due (100%)</span>
-            <span class="tx-num" style="font-size: 20px; font-weight: 700; color: var(--tx-accent);">
+            <span class="tx-num" style="font-size: 20px; font-weight: 700; color: var(--tx-accent-text);">
               €{{ cashModalAmounts.total.toFixed(2) }}
             </span>
           </div>
@@ -984,7 +984,7 @@ export default {
   font-family: var(--tx-font-mono);
   font-size: 11px;
   font-weight: 700;
-  color: var(--tx-accent);
+  color: var(--tx-accent-text);
   letter-spacing: 0.08em;
 }
 .tx-drv-head {

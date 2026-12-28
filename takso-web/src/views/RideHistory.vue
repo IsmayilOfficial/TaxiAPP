@@ -83,7 +83,7 @@
                 </span>
               </td>
               <td class="tx-mono">
-                <span v-if="r.rating" style="color: var(--tx-accent);">{{ r.rating.score }}/5 ★</span>
+                <span v-if="r.rating" style="color: var(--tx-accent-text);">{{ r.rating.score }}/5 ★</span>
                 <button
                   v-else-if="r.status === 'COMPLETED' && r.driver"
                   type="button"
@@ -143,7 +143,7 @@
           <div><strong>Payment:</strong> {{ selectedReceipt.paymentMethod.toUpperCase() }} ({{ formatPaymentStatus(selectedReceipt) }})</div>
           <div style="border-top: 1px solid var(--tx-border); padding-top: 8px; display: flex; justify-content: space-between; font-size: 16px;">
             <strong>{{ selectedReceipt.paymentStatus === 'paid' ? 'Total Settled' : 'Total Fare' }}</strong>
-            <strong class="tx-num" style="color: var(--tx-accent);">
+            <strong class="tx-num" style="color: var(--tx-accent-text);">
               €{{ Number(selectedReceipt.finalFare || selectedReceipt.estimatedFare).toFixed(2) }}
             </strong>
           </div>
@@ -152,7 +152,7 @@
         <div v-if="selectedReceipt.rating" class="tx-surface-sub" style="padding: 12px 14px; margin-top: 12px;">
           <div style="display: flex; justify-content: space-between; align-items: center;">
             <strong style="font-size: 13px;">Your Feedback</strong>
-            <span class="tx-mono" style="color: var(--tx-accent); font-weight: 700;">{{ selectedReceipt.rating.score }}/5 ★</span>
+            <span class="tx-mono" style="color: var(--tx-accent-text); font-weight: 700;">{{ selectedReceipt.rating.score }}/5 ★</span>
           </div>
           <div v-if="selectedReceipt.rating.tags && selectedReceipt.rating.tags.length" class="tx-muted" style="font-size: 12.5px; margin-top: 4px;">
             {{ selectedReceipt.rating.tags.join(' · ') }}
@@ -277,7 +277,7 @@ export default {
   font-family: var(--tx-font-mono);
   font-size: 11px;
   font-weight: 700;
-  color: var(--tx-accent);
+  color: var(--tx-accent-text);
   letter-spacing: 0.08em;
 }
 </style>

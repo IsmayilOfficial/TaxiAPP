@@ -1,79 +1,73 @@
 <template>
   <v-dialog v-model="isOpen" max-width="460px" persistent>
-    <v-card class="elevation-4 rounded-xl overflow-hidden">
-      <v-toolbar color="primary" dark dense flat>
-        <v-icon left>mdi-chat</v-icon>
-        <v-toolbar-title class="subtitle-1 font-weight-bold">
-          Trip Chat — {{ peerName || 'Driver / Rider' }}
-        </v-toolbar-title>
-        <v-spacer></v-spacer>
-        <v-btn icon dark @click="close">
-          <v-icon>mdi-close</v-icon>
-        </v-btn>
-      </v-toolbar>
+    <v-card class="elevation-4 tx-chat-card">
+      <div class="tx-chat-head">
+        <div class="tx-chat-head-title">
+          <i class="material-icons" style="font-size: 19px;">chat</i>
+          <span>Trip Chat — {{ peerName || 'Driver / Rider' }}</span>
+        </div>
+        <button type="button" class="tx-chat-close" aria-label="Close chat" @click="close">
+          <i class="material-icons" style="font-size: 18px;">close</i>
+        </button>
+      </div>
 
-      <v-card-text class="pa-4 grey lighten-4 chat-container" style="height: 360px; overflow-y: auto;" ref="chatScroll">
-        <div v-if="messages.length === 0" class="text-center text--secondary py-12">
-          <v-icon large color="grey lighten-1">mdi-message-text-outline</v-icon>
-          <div class="mt-2 font-weight-medium">No messages yet</div>
-          <div class="caption">Send a quick note or use quick replies below</div>
+      <div class="tx-chat-body" ref="chatScroll">
+        <div v-if="messages.length === 0" class="tx-chat-empty">
+          <i class="material-icons" style="font-size: 32px; opacity: 0.55;">forum</i>
+          <div style="margin-top: 8px; font-weight: 600;">No messages yet</div>
+          <div style="font-size: 12px;">Send a quick note or use quick replies below</div>
         </div>
 
         <div
           v-for="msg in messages"
           :key="msg.id || msg.createdAt"
-          class="d-flex mb-3"
-          :class="isMyMessage(msg) ? 'justify-end' : 'justify-start'"
+          class="tx-chat-row"
+          :class="isMyMessage(msg) ? 'is-mine' : 'is-peer'"
         >
-          <div
-            class="pa-3 rounded-lg elevation-1"
-            :style="{
-              maxWidth: '75%',
-              backgroundColor: isMyMessage(msg) ? '#1976D2' : '#FFFFFF',
-              color: isMyMessage(msg) ? '#FFFFFF' : '#2C3E50',
-            }"
-          >
-            <div class="caption font-weight-bold mb-1" :style="{ color: isMyMessage(msg) ? '#E3F2FD' : '#757575' }">
+          <div class="tx-chat-bubble" :class="isMyMessage(msg) ? 'is-mine' : 'is-peer'">
+            <div class="tx-chat-sender">
               {{ isMyMessage(msg) ? 'You' : (msg.senderName || 'Participant') }}
             </div>
-            <div class="body-2" style="word-break: break-word;">{{ msg.message }}</div>
-            <div class="text-right caption mt-1" :style="{ color: isMyMessage(msg) ? '#BBDEFB' : '#9E9E9E', fontSize: '10px' }">
+            <div style="word-break: break-word; font-size: 13.5px;">{{ msg.message }}</div>
+            <div class="tx-chat-time">
               {{ formatTime(msg.createdAt) }}
             </div>
           </div>
         </div>
 
-        <div v-if="typingUser" class="caption font-italic text--secondary mb-2">
+        <div v-if="typingUser" class="tx-chat-typing">
           {{ typingUser }} is typing...
         </div>
-      </v-card-text>
+      </div>
 
-      <v-card-actions class="px-3 py-2 bg-white flex-column align-stretch">
-        <div class="d-flex flex-wrap mb-2" style="gap: 6px;">
-          <v-chip
+      <div class="tx-chat-footer">
+        <div class="tx-chat-quick">
+          <button
             v-for="(qr, idx) in quickReplies"
             :key="idx"
-            x-small
-            outlined
-            color="primary"
+            type="button"
+            class="tx-btn tx-btn-ghost tx-btn-sm"
+            style="font-size: 11.5px; padding: 4px 10px;"
             @click="sendQuickReply(qr)"
           >
             {{ qr }}
-          </v-chip>
+          </button>
         </div>
 
-        <v-text-field
-          v-model="newMessage"
-          label="Type a message..."
-          outlined
-          dense
-          hide-details
-          append-icon="mdi-send"
-          @click:append="send"
-          @keyup.enter="send"
-          @input="onTyping"
-        ></v-text-field>
-      </v-card-actions>
+        <div class="tx-chat-compose">
+          <input
+            v-model="newMessage"
+            type="text"
+            class="tx-input"
+            placeholder="Type a message..."
+            @keyup.enter="send"
+            @input="onTyping"
+          />
+          <button type="button" class="tx-btn tx-btn-primary tx-btn-sm" @click="send">
+            <i class="material-icons" style="font-size: 16px;">send</i>
+          </button>
+        </div>
+      </div>
     </v-card>
   </v-dialog>
 </template>
@@ -218,3 +212,119 @@ export default {
   },
 };
 </script>
+
+<style scoped>
+.tx-chat-card {
+  background: var(--tx-surface) !important;
+  color: var(--tx-text) !important;
+  border: 1px solid var(--tx-border-strong);
+  border-radius: 16px;
+  overflow: hidden;
+}
+.tx-chat-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 13px 16px;
+  background: var(--tx-surface-2);
+  border-bottom: 1px solid var(--tx-border);
+}
+.tx-chat-head-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-family: var(--tx-font-display);
+  font-weight: 700;
+  font-size: 14.5px;
+  color: var(--tx-text);
+}
+.tx-chat-close {
+  background: transparent;
+  border: 1px solid var(--tx-border);
+  color: var(--tx-muted);
+  border-radius: 8px;
+  width: 30px;
+  height: 30px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+.tx-chat-close:hover {
+  color: var(--tx-text);
+  background: var(--tx-surface);
+}
+.tx-chat-body {
+  height: 340px;
+  overflow-y: auto;
+  padding: 16px;
+  background: var(--tx-bg);
+}
+.tx-chat-empty {
+  text-align: center;
+  color: var(--tx-muted);
+  padding: 64px 16px;
+  font-size: 13px;
+}
+.tx-chat-row {
+  display: flex;
+  margin-bottom: 10px;
+}
+.tx-chat-row.is-mine {
+  justify-content: flex-end;
+}
+.tx-chat-row.is-peer {
+  justify-content: flex-start;
+}
+.tx-chat-bubble {
+  max-width: 78%;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--tx-border);
+}
+.tx-chat-bubble.is-mine {
+  background: var(--tx-accent);
+  color: var(--tx-accent-ink);
+  border-color: var(--tx-accent);
+}
+.tx-chat-bubble.is-peer {
+  background: var(--tx-surface);
+  color: var(--tx-text);
+  border-color: var(--tx-border-strong);
+}
+.tx-chat-sender {
+  font-size: 11px;
+  font-weight: 700;
+  opacity: 0.78;
+  margin-bottom: 3px;
+}
+.tx-chat-time {
+  font-size: 10px;
+  opacity: 0.68;
+  text-align: right;
+  margin-top: 4px;
+}
+.tx-chat-typing {
+  font-size: 12px;
+  font-style: italic;
+  color: var(--tx-muted);
+  margin-top: 4px;
+}
+.tx-chat-footer {
+  padding: 12px 14px;
+  background: var(--tx-surface);
+  border-top: 1px solid var(--tx-border);
+}
+.tx-chat-quick {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+.tx-chat-compose {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+</style>
+

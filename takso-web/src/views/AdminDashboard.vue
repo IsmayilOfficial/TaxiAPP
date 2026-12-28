@@ -89,7 +89,7 @@
           <div v-if="overview" class="tx-grid-4" style="margin-bottom: 20px;">
             <div class="tx-card">
               <div class="tx-label">Gross Revenue</div>
-              <div class="tx-num" style="font-size: 26px; font-weight: 700; color: var(--tx-accent);">
+              <div class="tx-num" style="font-size: 26px; font-weight: 700; color: var(--tx-accent-text);">
                 €{{ overview.kpis.grossRevenue.toFixed(2) }}
               </div>
               <div class="tx-muted" style="font-size: 12px;">Commission (15%): €{{ overview.kpis.platformCommission.toFixed(2) }}</div>
@@ -121,7 +121,7 @@
               <h3 style="margin: 0 0 14px;">7-Day Revenue Trend (€)</h3>
               <div class="tx-chart-bars">
                 <div v-for="d in overview.chartSeries" :key="d.date" class="tx-bar-col">
-                  <div class="tx-mono" style="font-size: 11px; color: var(--tx-accent);">€{{ d.revenue.toFixed(0) }}</div>
+                  <div class="tx-mono" style="font-size: 11px; color: var(--tx-accent-text);">€{{ d.revenue.toFixed(0) }}</div>
                   <div class="tx-bar-track">
                     <div class="tx-bar-fill" :style="{ height: barHeight(d.revenue) }"></div>
                   </div>
@@ -286,7 +286,7 @@
                   </span>
                   <span v-else>Verified Fleet Unit</span>
                 </div>
-                <div class="tx-mono" style="font-size: 12px; margin-top: 6px; color: var(--tx-accent);">
+                <div class="tx-mono" style="font-size: 12px; margin-top: 6px; color: var(--tx-accent-text);">
                   {{ Number(selectedFleetDriver.latitude).toFixed(5) }}, {{ Number(selectedFleetDriver.longitude).toFixed(5) }}
                   · ★ {{ Number(selectedFleetDriver.averageRating || 4.8).toFixed(2) }}
                 </div>
@@ -312,7 +312,7 @@
                 >
                   <div style="display: flex; justify-content: space-between; width: 100%; font-size: 12.5px;">
                     <strong class="tx-mono">{{ b.bookingCode }} · {{ b.driverName || 'Unassigned' }}</strong>
-                    <span class="tx-mono" style="color: var(--tx-accent);">{{ b.status }}</span>
+                    <span class="tx-mono" style="color: var(--tx-accent-text);">{{ b.status }}</span>
                   </div>
                   <div class="tx-muted" style="font-size: 11.5px; text-align: left;">
                     {{ b.pickupAddress }} → {{ b.destinationAddress }}
@@ -409,7 +409,7 @@
               <thead><tr><th>Code</th><th>Title</th><th>Discount</th><th>Max</th><th>Status</th><th></th></tr></thead>
               <tbody>
                 <tr v-for="pr in promotions" :key="pr.id">
-                  <td class="tx-mono" style="color: var(--tx-accent); font-weight: 700;">{{ pr.code }}</td>
+                  <td class="tx-mono" style="color: var(--tx-accent-text); font-weight: 700;">{{ pr.code }}</td>
                   <td>{{ pr.title }}</td>
                   <td class="tx-num">{{ pr.discountPercent }}%</td>
                   <td class="tx-num">€{{ Number(pr.maxDiscount).toFixed(2) }}</td>
@@ -441,7 +441,7 @@
                   </td>
                   <td>{{ r.customerName }}</td>
                   <td>{{ r.driverName }}</td>
-                  <td class="tx-mono" style="color: var(--tx-accent);">{{ r.score }}/5 ★</td>
+                  <td class="tx-mono" style="color: var(--tx-accent-text);">{{ r.score }}/5 ★</td>
                   <td>
                     <div v-if="r.tags && r.tags.length" class="tx-muted" style="font-size: 12px;">
                       {{ r.tags.join(' · ') }}
@@ -876,7 +876,7 @@ export default {
   font-family: var(--tx-font-mono);
   font-size: 11px;
   font-weight: 700;
-  color: var(--tx-accent);
+  color: var(--tx-accent-text);
   letter-spacing: 0.08em;
 }
 .tx-alert-err {

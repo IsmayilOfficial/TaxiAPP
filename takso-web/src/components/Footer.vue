@@ -57,6 +57,8 @@ export default {
   border-top: 1px solid var(--tx-border);
   background: var(--tx-surface);
   padding: 48px 0 28px;
+  transition: background-color var(--tx-theme-duration) var(--tx-theme-ease),
+              border-color var(--tx-theme-duration) var(--tx-theme-ease);
 }
 .tx-footer-grid {
   display: grid;
@@ -72,9 +74,10 @@ export default {
   color: var(--tx-muted);
   text-decoration: none;
   font-size: 13.5px;
+  transition: color 150ms ease;
 }
 .tx-footer-links a:hover {
-  color: var(--tx-accent);
+  color: var(--tx-accent-text);
 }
 .tx-footer-bottom {
   margin-top: 36px;

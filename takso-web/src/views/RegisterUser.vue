@@ -39,7 +39,7 @@
       </form>
 
       <div class="tx-muted" style="font-size: 13.5px; text-align: center; margin-top: 20px;">
-        Already registered? <router-link to="/login" style="color: var(--tx-accent); font-weight: 600;">Sign in</router-link>
+        Already registered? <router-link to="/login" style="color: var(--tx-accent-text); font-weight: 600;">Sign in</router-link>
       </div>
     </div>
   </div>
@@ -91,7 +91,7 @@ export default {
   font-family: var(--tx-font-mono);
   font-size: 11px;
   font-weight: 700;
-  color: var(--tx-accent);
+  color: var(--tx-accent-text);
   letter-spacing: 0.08em;
 }
 .tx-alert-err {

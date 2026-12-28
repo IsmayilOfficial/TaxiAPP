@@ -35,7 +35,7 @@
             <div class="tx-widget-footer">
               <div v-if="previewEstimate" class="tx-widget-quote">
                 <span class="tx-muted">Est. Economy</span>
-                <strong class="tx-num" style="font-size: 18px; color: var(--tx-accent);">
+                <strong class="tx-num" style="font-size: 18px; color: var(--tx-accent-text);">
                   €{{ previewEstimate.categories[0].estimatedFare.toFixed(2) }}
                 </strong>
                 <span class="tx-muted tx-mono">
@@ -70,7 +70,7 @@
               <div class="tx-display" style="font-weight: 700; font-size: 15px;">Five Dedicated Fleet Tiers</div>
               <div class="tx-muted" style="font-size: 12.5px;">Economy · Comfort · Business · Premium · XL</div>
             </div>
-            <div class="tx-mono" style="color: var(--tx-accent); font-weight: 700; font-size: 13px;">
+            <div class="tx-mono" style="color: var(--tx-accent-text); font-weight: 700; font-size: 13px;">
               AVG ETA 3 MIN
             </div>
           </div>
@@ -98,7 +98,7 @@
             <p class="tx-muted" style="font-size: 13.5px; line-height: 1.55; margin: 8px 0 14px;">
               {{ cat.desc }}
             </p>
-            <div class="tx-mono" style="font-size: 12.5px; color: var(--tx-accent);">
+            <div class="tx-mono" style="font-size: 12.5px; color: var(--tx-accent-text);">
               From €{{ cat.base.toFixed(2) }} base · €{{ cat.km.toFixed(2) }}/km
             </div>
           </div>
@@ -116,7 +116,7 @@
 
         <div class="tx-grid-3">
           <div v-for="step in steps" :key="step.num" class="tx-card">
-            <div class="tx-mono" style="color: var(--tx-accent); font-size: 13px; font-weight: 700;">
+            <div class="tx-mono" style="color: var(--tx-accent-text); font-size: 13px; font-weight: 700;">
               {{ step.num }}
             </div>
             <h3 style="margin: 10px 0 8px; font-size: 19px;">{{ step.title }}</h3>
@@ -370,11 +370,8 @@ export default {
   font-size: 11.5px;
   font-weight: 700;
   letter-spacing: 0.1em;
-  color: var(--tx-accent);
+  color: var(--tx-accent-text);
   margin-bottom: 10px;
-}
-.theme-light .tx-kicker {
-  color: #4A6400;
 }
 .tx-hero-title {
   font-size: clamp(34px, 4.4vw, 52px);

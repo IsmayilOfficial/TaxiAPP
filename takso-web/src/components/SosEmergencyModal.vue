@@ -86,7 +86,7 @@
         <div class="tx-sos-info-grid">
           <div>
             <span class="tx-muted" style="font-size: 11.5px; display: block;">Current Coordinates:</span>
-            <strong class="tx-mono tx-num" style="font-size: 13.5px; color: var(--tx-accent);">
+            <strong class="tx-mono tx-num" style="font-size: 13.5px; color: var(--tx-accent-text);">
               {{ currentLat.toFixed(5) }}, {{ currentLng.toFixed(5) }}
             </strong>
           </div>

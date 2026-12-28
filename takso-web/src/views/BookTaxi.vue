@@ -7,7 +7,7 @@
           <div class="tx-kicker">BOOKING WORKBENCH</div>
           <h1 style="font-size: 24px; margin: 2px 0 0;">Request a Ride</h1>
         </div>
-        <div v-if="isAuthenticated" class="tx-mono" style="font-size: 13px; color: var(--tx-accent);">
+        <div v-if="isAuthenticated" class="tx-mono" style="font-size: 13px; color: var(--tx-accent-text);">
           Wallet €{{ wallet }}
         </div>
       </div>
@@ -84,7 +84,7 @@
               <div class="tx-muted" style="font-size: 12px;">{{ cat.description }}</div>
             </div>
           </div>
-          <div class="tx-num" style="font-size: 17px; font-weight: 700; color: var(--tx-accent);">
+          <div class="tx-num" style="font-size: 17px; font-weight: 700; color: var(--tx-accent-text);">
             €{{ Number(cat.estimatedFare).toFixed(2) }}
           </div>
         </button>
@@ -418,7 +418,7 @@ export default {
   font-family: var(--tx-font-mono);
   font-size: 11px;
   font-weight: 700;
-  color: var(--tx-accent);
+  color: var(--tx-accent-text);
   letter-spacing: 0.08em;
 }
 .tx-tier-row {

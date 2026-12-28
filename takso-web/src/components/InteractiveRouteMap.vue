@@ -94,7 +94,7 @@
 
     <!-- Fallback when Maps key/quota unavailable -->
     <div v-if="mapFailed" class="tx-map-fallback">
-      <i class="material-icons" style="font-size: 32px; color: var(--tx-accent);">map</i>
+      <i class="material-icons" style="font-size: 32px; color: var(--tx-accent-text);">map</i>
       <div style="font-weight: 700; margin-top: 8px;">Interactive Map Unavailable</div>
       <div class="tx-muted" style="font-size: 13px; max-width: 360px;">
         Live dispatch, telemetry, and server route calculation remain active.
@@ -103,7 +103,7 @@
         Pickup: {{ Number(pickup.lat).toFixed(4) }}, {{ Number(pickup.lng).toFixed(4) }} · Dest:
         {{ Number(destination.lat).toFixed(4) }}, {{ Number(destination.lng).toFixed(4) }}
       </div>
-      <div v-if="driverLocation" class="tx-mono" style="font-size: 12px; margin-top: 6px; color: var(--tx-accent);">
+      <div v-if="driverLocation" class="tx-mono" style="font-size: 12px; margin-top: 6px; color: var(--tx-accent-text);">
         Driver: {{ Number(driverLocation.lat).toFixed(4) }}, {{ Number(driverLocation.lng).toFixed(4) }}
         <span v-if="showEtaBanner"> · ETA {{ etaFormatted }}</span>
       </div>
@@ -344,8 +344,14 @@ export default {
       const mins = Math.round(diffSec / 60);
       return `${mins}m ago`;
     },
+    isLightTheme() {
+      return Boolean(this.$store && this.$store.getters && this.$store.getters.isLightTheme);
+    },
   },
   watch: {
+    isLightTheme() {
+      this.applyMapColorScheme();
+    },
     pickup: {
       deep: true,
       handler() {
@@ -459,6 +465,28 @@ export default {
       } catch (err) {
         console.warn('Map initialization fallback:', err);
         this.mapFailed = true;
+      }
+    },
+    async applyMapColorScheme() {
+      if (!this.$refs.mapCanvas || this.mapFailed || !this.mapsContext) return;
+      const prevCenter = this.map && this.map.getCenter ? this.map.getCenter() : null;
+      const prevZoom = this.map && this.map.getZoom ? this.map.getZoom() : null;
+      const trafficWasOn = Boolean(this.trafficEnabled);
+
+      this.clearMarkers();
+      if (this.polyline) { this.polyline.setMap(null); this.polyline = null; }
+      if (this.traveledPolyline) { this.traveledPolyline.setMap(null); this.traveledPolyline = null; }
+      if (this.approachPolyline) { this.approachPolyline.setMap(null); this.approachPolyline = null; }
+      if (this.trafficLayer) { this.trafficLayer.setMap(null); this.trafficLayer = null; }
+      this.map = null;
+
+      await this.initMap();
+      if (this.map && prevCenter) {
+        this.map.setCenter(prevCenter);
+        if (typeof prevZoom === 'number') this.map.setZoom(prevZoom);
+      }
+      if (this.map && trafficWasOn && this.trafficLayer) {
+        this.trafficLayer.setMap(this.map);
       }
     },
     startFlowAnimation() {
@@ -1139,22 +1167,22 @@ export default {
   display: inline-flex;
   align-items: center;
   gap: 7px;
-  background: rgba(16, 17, 20, 0.88);
-  color: #F5F5F5;
+  background: var(--tx-overlay-bg);
+  color: var(--tx-overlay-text);
   padding: 6px 11px;
   border-radius: 8px;
-  border: 1px solid rgba(255, 255, 255, 0.16);
+  border: 1px solid var(--tx-overlay-border);
   font-size: 11px;
   font-weight: 800;
   letter-spacing: 0.04em;
   backdrop-filter: blur(8px);
 }
 .tx-hud-chip--subtle {
-  color: #C6FF00;
-  border-color: rgba(198, 255, 0, 0.3);
+  color: var(--tx-accent-text);
+  border-color: var(--tx-accent-border);
 }
 .tx-hud-muted {
-  color: #9CA3AF;
+  color: var(--tx-overlay-muted);
   font-weight: 600;
 }
 .tx-live-pulse {
@@ -1180,24 +1208,26 @@ export default {
 }
 .tx-ctrl-group {
   display: inline-flex;
-  background: rgba(16, 17, 20, 0.88);
-  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: var(--tx-overlay-bg);
+  border: 1px solid var(--tx-overlay-border);
   border-radius: 8px;
   padding: 2px;
   gap: 2px;
+  backdrop-filter: blur(8px);
 }
 .tx-map-btn {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  background: rgba(16, 17, 20, 0.88);
-  color: #F5F5F5;
-  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: var(--tx-overlay-bg);
+  color: var(--tx-overlay-text);
+  border: 1px solid var(--tx-overlay-border);
   border-radius: 8px;
   padding: 6px 10px;
   font-size: 11.5px;
   font-weight: 700;
   cursor: pointer;
+  backdrop-filter: blur(8px);
   transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease;
 }
 .tx-ctrl-group .tx-map-btn {
@@ -1205,29 +1235,30 @@ export default {
   border-radius: 6px;
   padding: 4px 8px;
   background: transparent;
+  backdrop-filter: none;
 }
 .tx-map-btn:hover {
-  border-color: rgba(198, 255, 0, 0.55);
-  color: #C6FF00;
+  border-color: var(--tx-accent-border);
+  color: var(--tx-accent-text);
 }
 .tx-map-btn.is-active {
-  background: #C6FF00;
-  color: #101114;
-  border-color: #C6FF00;
+  background: var(--tx-accent);
+  color: var(--tx-accent-ink);
+  border-color: var(--tx-accent);
 }
 .tx-eta-bar {
   position: absolute;
   left: 14px;
   right: 60px;
   bottom: 14px;
-  background: rgba(16, 17, 20, 0.92);
-  color: #F5F5F5;
-  border: 1px solid rgba(198, 255, 0, 0.35);
+  background: var(--tx-overlay-bg-strong);
+  color: var(--tx-overlay-text);
+  border: 1px solid var(--tx-accent-border);
   border-radius: 10px;
   padding: 9px 13px;
   z-index: 5;
   backdrop-filter: blur(8px);
-  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.45);
+  box-shadow: var(--tx-shadow-sm);
 }
 .tx-eta-top {
   display: flex;
@@ -1259,19 +1290,19 @@ export default {
   font-size: 12px;
 }
 .tx-eta-countdown {
-  color: #C6FF00;
+  color: var(--tx-accent-text);
   font-weight: 800;
 }
 .tx-eta-sep {
-  color: #6B7280;
+  color: var(--tx-overlay-muted);
 }
 .tx-eta-dist {
-  color: #E5E7EB;
+  color: var(--tx-overlay-text);
   font-weight: 600;
 }
 .tx-eta-pct {
-  background: rgba(198, 255, 0, 0.16);
-  color: #C6FF00;
+  background: var(--tx-accent-soft);
+  color: var(--tx-accent-text);
   padding: 1px 6px;
   border-radius: 5px;
   font-size: 11px;
@@ -1282,7 +1313,7 @@ export default {
   height: 5px;
   width: 100%;
   border-radius: 99px;
-  background: rgba(255, 255, 255, 0.12);
+  background: var(--tx-overlay-track);
   overflow: hidden;
 }
 .tx-progress-fill {
@@ -1313,13 +1344,14 @@ export default {
   align-items: center;
   gap: 12px;
   flex-wrap: wrap;
-  background: rgba(16, 17, 20, 0.88);
-  color: #F5F5F5;
+  background: var(--tx-overlay-bg);
+  color: var(--tx-overlay-text);
   padding: 6px 12px;
   border-radius: 8px;
-  border: 1px solid rgba(255, 255, 255, 0.14);
+  border: 1px solid var(--tx-overlay-border);
   font-size: 11.5px;
   font-weight: 600;
+  backdrop-filter: blur(8px);
   z-index: 4;
 }
 .tx-map-legend.has-eta {

@@ -28,11 +28,51 @@
       <div class="tx-header-actions">
         <button
           type="button"
-          class="tx-icon-btn"
+          class="tx-theme-toggle"
+          :class="{ 'is-light': isLightTheme }"
           :title="isLightTheme ? 'Switch to Dark Mode' : 'Switch to Light Mode'"
+          :aria-label="isLightTheme ? 'Switch to Dark Mode' : 'Switch to Light Mode'"
+          :aria-pressed="isLightTheme ? 'true' : 'false'"
           @click="$store.dispatch('toggleTheme')"
         >
-          <i class="material-icons" style="font-size: 19px;">{{ isLightTheme ? 'dark_mode' : 'light_mode' }}</i>
+          <span class="tx-theme-toggle-track">
+            <span class="tx-theme-toggle-thumb">
+              <svg
+                class="tx-theme-icon tx-theme-icon--sun"
+                width="14"
+                height="14"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2.2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <circle cx="12" cy="12" r="4.5" />
+                <line x1="12" y1="2.5" x2="12" y2="5" />
+                <line x1="12" y1="19" x2="12" y2="21.5" />
+                <line x1="4.93" y1="4.93" x2="6.7" y2="6.7" />
+                <line x1="17.3" y1="17.3" x2="19.07" y2="19.07" />
+                <line x1="2.5" y1="12" x2="5" y2="12" />
+                <line x1="19" y1="12" x2="21.5" y2="12" />
+                <line x1="4.93" y1="19.07" x2="6.7" y2="17.3" />
+                <line x1="17.3" y1="6.7" x2="19.07" y2="4.93" />
+              </svg>
+              <svg
+                class="tx-theme-icon tx-theme-icon--moon"
+                width="14"
+                height="14"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2.2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
+              </svg>
+            </span>
+          </span>
         </button>
 
         <div v-if="isAuthenticated" class="tx-notif-wrap">
@@ -176,12 +216,12 @@ export default {
   position: sticky;
   top: 0;
   z-index: 1000;
-  background: rgba(16, 17, 20, 0.88);
+  background: var(--tx-header-bg);
   backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
   border-bottom: 1px solid var(--tx-border);
-}
-.theme-light .tx-header {
-  background: rgba(255, 255, 255, 0.92);
+  transition: background-color var(--tx-theme-duration) var(--tx-theme-ease),
+              border-color var(--tx-theme-duration) var(--tx-theme-ease);
 }
 .tx-header-inner {
   height: 68px;
@@ -219,12 +259,11 @@ export default {
 }
 .tx-nav-link:hover,
 .tx-nav-link.router-link-active {
-  color: var(--tx-accent);
+  color: var(--tx-accent-text);
 }
-.theme-light .tx-nav-link.router-link-active {
-  color: var(--tx-text);
+.tx-nav-link.router-link-active {
   text-decoration: underline;
-  text-decoration-color: var(--tx-accent);
+  text-decoration-color: var(--tx-accent-text);
   text-decoration-thickness: 2px;
   text-underline-offset: 6px;
 }
@@ -232,6 +271,78 @@ export default {
   display: flex;
   align-items: center;
   gap: 10px;
+}
+.tx-theme-toggle {
+  padding: 0;
+  background: transparent;
+  border: none;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  border-radius: 999px;
+}
+.tx-theme-toggle:focus-visible .tx-theme-toggle-track {
+  outline: none;
+  box-shadow: 0 0 0 3px var(--tx-focus-ring);
+}
+.tx-theme-toggle-track {
+  position: relative;
+  width: 54px;
+  height: 30px;
+  border-radius: 999px;
+  background: var(--tx-surface-2);
+  border: 1px solid var(--tx-border-strong);
+  display: flex;
+  align-items: center;
+  padding: 2px;
+  box-sizing: border-box;
+  transition: background-color var(--tx-theme-duration) var(--tx-theme-ease),
+              border-color 180ms ease,
+              box-shadow 180ms ease;
+}
+.tx-theme-toggle:hover .tx-theme-toggle-track {
+  border-color: var(--tx-accent-text);
+}
+.tx-theme-toggle-thumb {
+  position: relative;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: var(--tx-surface);
+  color: var(--tx-accent-text);
+  box-shadow: var(--tx-shadow-sm);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transform: translateX(0);
+  transition: transform 320ms cubic-bezier(0.34, 1.4, 0.64, 1),
+              background-color var(--tx-theme-duration) var(--tx-theme-ease),
+              color var(--tx-theme-duration) var(--tx-theme-ease);
+}
+.tx-theme-toggle.is-light .tx-theme-toggle-thumb {
+  transform: translateX(24px);
+  background: var(--tx-accent);
+  color: var(--tx-accent-ink);
+}
+.tx-theme-icon {
+  position: absolute;
+  transition: opacity 220ms ease, transform 320ms cubic-bezier(0.34, 1.4, 0.64, 1);
+}
+.tx-theme-icon--sun {
+  opacity: 0;
+  transform: rotate(-90deg) scale(0.5);
+}
+.tx-theme-icon--moon {
+  opacity: 1;
+  transform: rotate(0deg) scale(1);
+}
+.tx-theme-toggle.is-light .tx-theme-icon--sun {
+  opacity: 1;
+  transform: rotate(0deg) scale(1);
+}
+.tx-theme-toggle.is-light .tx-theme-icon--moon {
+  opacity: 0;
+  transform: rotate(90deg) scale(0.5);
 }
 .tx-icon-btn {
   position: relative;
@@ -245,6 +356,12 @@ export default {
   align-items: center;
   justify-content: center;
   cursor: pointer;
+  transition: background-color var(--tx-theme-duration) var(--tx-theme-ease),
+              border-color 180ms ease,
+              color var(--tx-theme-duration) var(--tx-theme-ease);
+}
+.tx-icon-btn:hover {
+  border-color: var(--tx-border-strong);
 }
 .tx-notif-count {
   position: absolute;
@@ -287,7 +404,7 @@ export default {
 .tx-link-btn {
   background: none;
   border: none;
-  color: var(--tx-accent);
+  color: var(--tx-accent-text);
   font-size: 12px;
   font-weight: 600;
   cursor: pointer;
@@ -302,7 +419,7 @@ export default {
   cursor: pointer;
 }
 .tx-notif-item.is-unread {
-  background: rgba(198, 255, 0, 0.06);
+  background: var(--tx-accent-soft);
 }
 .tx-dropdown-item {
   display: block;

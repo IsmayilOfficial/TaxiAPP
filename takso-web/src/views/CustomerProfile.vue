@@ -44,6 +44,31 @@
             Receive dispatch and receipt notifications
           </label>
 
+          <div class="tx-surface-sub" style="padding: 12px 14px; margin-top: 4px; display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap;">
+            <div>
+              <div style="font-size: 13.5px; font-weight: 700;">Interface Theme</div>
+              <div class="tx-muted" style="font-size: 12px;">Switch between dark and light appearance</div>
+            </div>
+            <div style="display: inline-flex; gap: 6px;">
+              <button
+                type="button"
+                class="tx-btn tx-btn-sm"
+                :class="!isLightTheme ? 'tx-btn-primary' : 'tx-btn-ghost'"
+                @click="$store.dispatch('setTheme', 'dark')"
+              >
+                Dark
+              </button>
+              <button
+                type="button"
+                class="tx-btn tx-btn-sm"
+                :class="isLightTheme ? 'tx-btn-primary' : 'tx-btn-ghost'"
+                @click="$store.dispatch('setTheme', 'light')"
+              >
+                Light
+              </button>
+            </div>
+          </div>
+
           <button type="submit" class="tx-btn tx-btn-primary" style="align-self: flex-start; margin-top: 6px;">
             Save Profile
           </button>
@@ -58,7 +83,7 @@
             <div style="display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap;">
               <div>
                 <div class="tx-label">Current Balance</div>
-                <div class="tx-num" style="font-size: 30px; font-weight: 700; color: var(--tx-accent);">
+                <div class="tx-num" style="font-size: 30px; font-weight: 700; color: var(--tx-accent-text);">
                   €{{ wallet }}
                 </div>
               </div>
@@ -234,6 +259,9 @@ export default {
     wallet() {
       return this.$store.getters.wallet;
     },
+    isLightTheme() {
+      return this.$store.getters.isLightTheme;
+    },
   },
   mounted() {
     this.loadProfileData();
@@ -385,7 +413,7 @@ export default {
   font-family: var(--tx-font-mono);
   font-size: 11px;
   font-weight: 700;
-  color: var(--tx-accent);
+  color: var(--tx-accent-text);
   letter-spacing: 0.08em;
 }
 </style>
